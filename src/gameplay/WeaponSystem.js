@@ -1,8 +1,5 @@
 import * as THREE from 'three';
 
-/**
- * Weapon Definitions — Authentic Czech Arsenal for SOUTOK VI!
- */
 export const WEAPONS = [
   {
     id: 'fists',
@@ -11,7 +8,7 @@ export const WEAPONS = [
     icon: '✊',
     damage: 25,
     fireRate: 0.42,
-    range: 3.4,
+    range: 3.5,
     magSize: 0,
     reserve: 0,
     spread: 0,
@@ -19,7 +16,9 @@ export const WEAPONS = [
     auto: false,
     price: 0,
     unlocked: true,
-    lengthScale: 0,
+    dmgStat: 35,
+    rofStat: 60,
+    rngStat: 12,
   },
   {
     id: 'cz75',
@@ -31,12 +30,14 @@ export const WEAPONS = [
     range: 75,
     magSize: 15,
     reserve: 90,
-    spread: 0.018,
+    spread: 0.017,
     pellets: 1,
     auto: false,
     price: 0,
     unlocked: true,
-    lengthScale: 0.9,
+    dmgStat: 55,
+    rofStat: 62,
+    rngStat: 72,
   },
   {
     id: 'smg',
@@ -52,25 +53,29 @@ export const WEAPONS = [
     pellets: 1,
     auto: true,
     price: 1800,
-    unlocked: true, // Available immediately with starter mag so player feels AAA combat right away!
-    lengthScale: 1.35,
+    unlocked: true,
+    dmgStat: 48,
+    rofStat: 96,
+    rngStat: 80,
   },
   {
     id: 'shotgun',
     name: 'Tactical 12G',
     short: '12G',
     icon: '🔥',
-    damage: 19,
+    damage: 20,
     fireRate: 0.72,
-    range: 42,
+    range: 44,
     magSize: 8,
     reserve: 32,
-    spread: 0.085,
+    spread: 0.082,
     pellets: 6,
     auto: false,
     price: 2500,
     unlocked: false,
-    lengthScale: 1.65,
+    dmgStat: 98,
+    rofStat: 30,
+    rngStat: 42,
   },
 ];
 
@@ -83,19 +88,21 @@ export class WeaponSystem {
     this.audio = audio;
     this.engine = engine;
 
-    // Deep clone weapon runtime state
     this.arsenal = WEAPONS.map((w) => ({
       ...w,
       mag: w.magSize,
       reserveAmmo: w.reserve,
     }));
-    this.currentIndex = 1; // Start equipped with CZ-75 Compact!
+    this.currentIndex = 1;
     this.cooldown = 0;
     this.reloading = 0;
+    this.reloadDuration = 1.15;
     this.hitmarkerTimer = 0;
+    this.recoilKick = 0;
+    this.spreadBloom = 0;
 
-    // Brief intense muzzle flash light
-    this.muzzleLight = new THREE.PointLight(0xffb84d, 0, 14, 2);
+    // Calibrated r170 intense brief muzzle flash light
+    this.muzzleLight = new THREE.PointLight(0xffb84d, 0, 18, 1.8);
     this.scene.add(this.muzzleLight);
     this._muzzleTimer = 0;
 
@@ -104,6 +111,10 @@ export class WeaponSystem {
 
   get current() {
     return this.arsenal[this.currentIndex];
+  }
+
+  get reloadProgress() {
+    return this.reloading > 0 ? Math.max(0, Math.min(1, 1 - this.reloading / this.reloadDuration)) : 0;
   }
 
   select(index) {
@@ -134,20 +145,21 @@ export class WeaponSystem {
   }
 
   _syncModel() {
-    const w = this.current;
-    this.player.setWeaponVisible(w.id !== 'fists', w.lengthScale || 1);
+    this.player.setWeaponVisual(this.current.id);
   }
 
   startReload() {
     const w = this.current;
     if (this.reloading > 0 || w.magSize === 0 || w.mag >= w.magSize || w.reserveAmmo <= 0) return;
-    this.reloading = 1.15;
-    this.audio.playUIClick();
+    this.reloading = this.reloadDuration;
+    this.audio.playReload?.();
   }
 
   update(dt, input, aiSystem, onCrime) {
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
+    this.recoilKick = Math.max(0, this.recoilKick - dt * 5.2);
+    this.spreadBloom = Math.max(0, this.spreadBloom - dt * 3.5);
 
     if (this._muzzleTimer > 0) {
       this._muzzleTimer -= dt;
@@ -166,11 +178,7 @@ export class WeaponSystem {
       return;
     }
 
-    if (input.reloadJustPressed) {
-      this.startReload();
-    }
-
-    // Cannot shoot while driving or dead/busted
+    if (input.reloadJustPressed) this.startReload();
     if (this.player.vehicle || this.player.dead || this.player.busted || this.player.switching) return;
 
     const w = this.current;
@@ -192,7 +200,6 @@ export class WeaponSystem {
       if (w.mag === 0 && w.reserveAmmo > 0) this.startReload();
     }
 
-    // Face character toward camera aim forward
     const aimDir = new THREE.Vector3();
     this.camera.getWorldDirection(aimDir);
     this.player.activeChar.yaw = Math.atan2(aimDir.x, aimDir.z);
@@ -203,23 +210,32 @@ export class WeaponSystem {
     if (w.id === 'fists') {
       this.audio.playUIClick();
       this.player.activeChar.rightArm.rotation.x = -1.9;
-      const hit = aiSystem.applyMeleeHit(this.player.position, aimDir, w.range, w.damage);
-      if (hit) this.hitmarkerTimer = 0.2;
+      if (aiSystem.applyMeleeHit(this.player.position, aimDir, w.range, w.damage)) {
+        this.hitmarkerTimer = 0.22;
+      }
       return;
     }
 
-    // Firearm VFX & SFX
+    // Recoil kick + muzzle flash + shell casing ejection!
+    this.recoilKick = w.id === 'shotgun' ? 1.0 : w.id === 'smg' ? 0.35 : 0.55;
+    this.spreadBloom = Math.min(1, this.spreadBloom + (w.id === 'smg' ? 0.22 : 0.38));
+    this.player.camPitch = Math.min(0.95, this.player.camPitch + (w.id === 'shotgun' ? 0.025 : 0.006));
+
+    const rightDir = new THREE.Vector3(Math.cos(this.player.camYaw), 0, -Math.sin(this.player.camYaw));
+    this.particles.emitShell(muzzlePos, rightDir);
+
     this.audio.playGunshot(w.id);
-    this.engine.addShake(w.id === 'shotgun' ? 0.55 : w.id === 'smg' ? 0.14 : 0.24);
+    this.engine.addShake(w.id === 'shotgun' ? 0.58 : w.id === 'smg' ? 0.14 : 0.24);
     this.muzzleLight.position.copy(muzzlePos);
-    this.muzzleLight.intensity = 24;
+    this.muzzleLight.intensity = 78;
     this._muzzleTimer = 0.055;
-    this.particles.emitSparks(muzzlePos, w.id === 'shotgun' ? 10 : 4, 0xffd166);
+    this.particles.emitSparks(muzzlePos, w.id === 'shotgun' ? 10 : 5, 0xffd166);
 
     let anyHit = false;
+    let anyKill = false;
     for (let p = 0; p < w.pellets; p++) {
       const dir = aimDir.clone();
-      const sp = this.player.aiming ? w.spread * 0.45 : w.spread;
+      const sp = (this.player.aiming ? w.spread * 0.42 : w.spread) * (1 + this.spreadBloom * 0.5);
       dir.x += (Math.random() - 0.5) * sp;
       dir.y += (Math.random() - 0.5) * sp;
       dir.z += (Math.random() - 0.5) * sp;
@@ -227,17 +243,18 @@ export class WeaponSystem {
 
       const res = aiSystem.raycastShot(origin, dir, w.range, w.damage);
       const endPt = res.hitPoint || origin.clone().addScaledVector(dir, w.range);
-      this.particles.spawnTracer(muzzlePos, endPt, w.id === 'shotgun' ? 0xff9f43 : 0xffe896);
+      this.particles.spawnTracer(muzzlePos, endPt, w.id === 'shotgun' ? 0xff9e44 : 0xffe896);
       if (res.hit) {
         anyHit = true;
-        this.particles.emitSparks(endPt, 6, res.hitEntity ? 0xff4d6d : 0xffd166);
+        if (res.killed) anyKill = true;
+        this.particles.emitSparks(endPt, 6, res.hitEntity ? 0xff4757 : 0xffd166);
       }
     }
 
     if (anyHit) this.hitmarkerTimer = 0.22;
+    if (anyKill) this.audio.playKillChime?.();
 
-    // Scare nearby pedestrians & trigger urban gunfire wanted chance
-    aiSystem.scarePedestriansNear(this.player.position, 42);
+    aiSystem.scarePedestriansNear(this.player.position, 44);
     if (onCrime) onCrime('gunfire', this.player.position);
   }
 }
