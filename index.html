@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>SOUTOK VI — Praha Confluence Open-World Engine</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Full-screen WebGL2 PBR Viewport -->
+  <canvas id="game-canvas"></canvas>
+
+  <!-- CINEMATIC GTA VI-INSPIRED TITLE OVERLAY (over live sweeping 3D Soutok!) -->
+  <div id="title-screen" class="title-screen">
+    <div class="title-vignette"></div>
+    <div class="title-content">
+      <div class="title-eyebrow">RADOTÍN • LAHOVICE • BIOTOP • ZBRASLAV</div>
+      <h1 class="title-logo">
+        <span class="logo-main">SOUTOK</span>
+        <span class="logo-vi">VI</span>
+      </h1>
+      <p class="title-tagline">
+        Nová generace otevřeného světa soutoku Vltavy a Berounky — PBR render, ACES Filmic, Unreal Bloom, duální hrdinové, honičky s Policií ČR, divočáci v Klapicích a noční závody.
+      </p>
+
+      <div class="title-selectors">
+        <div class="sel-group">
+          <span class="sel-label">PROTAGONISTA</span>
+          <div class="sel-pills">
+            <button class="sel-pill active" data-title-char="marek">MAREK <small>Radotín</small></button>
+            <button class="sel-pill" data-title-char="klara">KLÁRA <small>Zbraslav</small></button>
+          </div>
+        </div>
+        <div class="sel-group">
+          <span class="sel-label">GRAFIKA</span>
+          <div class="sel-pills">
+            <button class="sel-pill" data-title-q="ultra">ULTRA</button>
+            <button class="sel-pill" data-title-q="high">HIGH</button>
+            <button class="sel-pill" data-title-q="performance">FAST</button>
+          </div>
+        </div>
+      </div>
+
+      <button id="btn-play" class="btn-play">
+        <span>VSTOUPIT DO SOUTOKU</span>
+        <span class="btn-arrow">▶</span>
+      </button>
+
+      <div class="title-controls-hint">
+        <span><b>WASD</b> Pohyb / Řízení</span>
+        <span><b>F</b> Auto</span>
+        <span><b>SHIFT</b> Sprint / Nitro</span>
+        <span><b>SPACE</b> Skok / Drift</span>
+        <span><b>LMB / RMB</b> Střelba / Míření</span>
+        <span><b>Q</b> Zbraně</span>
+        <span><b>P</b> iSoutok Mobil</span>
+        <span><b>TAB</b> Marek ↔ Klára</span>
+        <span><b>T</b> Počasí & Čas</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ACTIVE GAMEPLAY HUD -->
+  <div id="hud-root" class="hud-root">
+    <!-- Top-Center Mission Objective Banner & Notifications -->
+    <div class="hud-top-center">
+      <div id="hud-mission" class="hud-mission"></div>
+      <div id="hud-toast" class="hud-toast"></div>
+      <div id="arrest-warn" class="arrest-warn">
+        <span>🚨 POLICIE ČR TĚ ZATÝKÁ — UJEĎ!</span>
+        <div class="arrest-track"><div id="arrest-fill" class="arrest-fill"></div></div>
+      </div>
+    </div>
+
+    <!-- Top-Right GTA Money, Stars, Character, Weapon & Quick Buttons -->
+    <div class="hud-top-right">
+      <div id="hud-stars" class="hud-stars"></div>
+      <div id="hud-cash" class="hud-cash">2 500 Kč</div>
+      <div class="hud-meta-row">
+        <span id="hud-char" class="hud-pill accent">MAREK</span>
+        <span id="hud-fps" class="hud-pill dim">60 FPS</span>
+      </div>
+      <div id="hud-weapon" class="hud-weapon"></div>
+      <div class="hud-quick-actions">
+        <button id="hud-btn-phone" class="q-btn" title="iSoutok Mobil [P]">📱 Mobil</button>
+        <button id="hud-btn-switch" class="q-btn" title="Přepnout Marek/Klára [TAB]">⚡ Postava</button>
+        <button id="hud-btn-time" class="q-btn" title="Změnit čas [T]">☀ Čas</button>
+      </div>
+    </div>
+
+    <!-- Bottom-Left GTA Rotating Radar Minimap + Health & Armor Bars -->
+    <div class="hud-bottom-left">
+      <div id="radar-wrap" class="radar-wrap">
+        <canvas id="radar-canvas" width="220" height="164"></canvas>
+        <div class="radar-north">SOUTOK GPS</div>
+      </div>
+      <div class="vitals-bars">
+        <div class="v-bar hp"><div id="bar-hp" class="v-fill" style="width:100%"></div></div>
+        <div class="v-bar armor"><div id="bar-armor" class="v-fill" style="width:50%"></div></div>
+      </div>
+    </div>
+
+    <!-- Bottom-Right Vehicle Speedometer + Radio + District Name -->
+    <div class="hud-bottom-right">
+      <div id="district-banner" class="district-banner"></div>
+      <div id="radio-toast" class="radio-toast"></div>
+      <div id="hud-speedo" class="hud-speedo">
+        <div class="sp-top">
+          <span id="sp-name" class="sp-name">Vltava GT</span>
+          <span id="sp-gear" class="sp-gear">G1</span>
+        </div>
+        <div class="sp-main">
+          <span id="sp-kmh" class="sp-kmh">000</span>
+          <span class="sp-unit">KM/H</span>
+        </div>
+        <div class="sp-nitro">
+          <span class="sp-n-lbl">NOS</span>
+          <div class="sp-n-track"><div id="sp-nitro-fill" class="sp-n-fill" style="width:100%"></div></div>
+        </div>
+        <div id="sp-radio" class="sp-radio">📻 Soutok Vice FM</div>
+      </div>
+    </div>
+
+    <!-- Center Crosshair & Interaction Prompt -->
+    <div id="crosshair" class="crosshair">
+      <span class="ch-dot"></span>
+      <span class="ch-hit">✕</span>
+    </div>
+    <div id="interact-prompt" class="interact-prompt"></div>
+
+    <!-- Radial Weapon Wheel (Hold Q — Bullet Time!) -->
+    <div id="weapon-wheel" class="weapon-wheel"></div>
+
+    <!-- Dramatic Banners (Mission Passed / Wasted / Busted) -->
+    <div id="cinematic-banner" class="cinematic-banner"></div>
+    <div id="status-screen" class="status-screen"></div>
+
+    <!-- GTA VI iSoutok OS Smartphone -->
+    <aside id="phone-os" class="phone-os">
+      <div class="phone-notch">
+        <span id="phone-clock">19:42 • SOUTOK 5G</span>
+        <button id="phone-close" class="phone-x">✕</button>
+      </div>
+      <div id="phone-tabs" class="phone-tabs">
+        <button data-tab="missions" class="active">📦 Mise</button>
+        <button data-tab="map">📍 GPS</button>
+        <button data-tab="garage">🚗 Garáž</button>
+        <button data-tab="settings">⚙ OS</button>
+      </div>
+      <div id="phone-body" class="phone-body"></div>
+    </aside>
+
+    <!-- Responsive Mobile Touch Controls (auto-shown on touchscreens) -->
+    <div id="touch-controls" class="touch-controls">
+      <div id="touch-stick" class="touch-stick">
+        <div id="touch-knob" class="touch-knob"></div>
+      </div>
+
+      <div id="touch-foot" class="touch-pad">
+        <button id="tb-fire" class="t-btn primary big">🔥 PAL</button>
+        <button id="tb-aim" class="t-btn">🎯 MÍŘIT</button>
+        <button id="tb-jump" class="t-btn">⬆ SKOK</button>
+        <button id="tb-sprint" class="t-btn">⚡ BĚH</button>
+        <button id="tb-weapon" class="t-btn">🔫 ZBRAŇ</button>
+        <button id="tb-car-enter" class="t-btn accent">🚗 AUTO</button>
+      </div>
+
+      <div id="touch-car" class="touch-pad hidden">
+        <button id="tb-gas" class="t-btn primary big">▲ PLYN</button>
+        <button id="tb-brake" class="t-btn">▼ BRZDA</button>
+        <button id="tb-nitro" class="t-btn accent">🔥 NOS</button>
+        <button id="tb-drift" class="t-btn">💨 DRIFT</button>
+        <button id="tb-radio" class="t-btn">📻 RÁDIO</button>
+        <button id="tb-car-exit" class="t-btn">🚪 VEN</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./dist/soutok-vi.bundle.js"></script>
+</body>
+</html>
