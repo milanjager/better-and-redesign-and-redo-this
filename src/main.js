@@ -8,12 +8,12 @@ import { VehicleSystem } from './gameplay/VehicleSystem.js';
 import { PlayerController } from './gameplay/PlayerController.js';
 import { WeaponSystem } from './gameplay/WeaponSystem.js';
 import { AISystem } from './gameplay/AISystem.js';
-import { MissionSystem } from './gameplay/MissionSystem.js';
+import { MissionSystem, MISSIONS } from './gameplay/MissionSystem.js';
 import { InputManager } from './ui/InputManager.js';
 import { HUDManager } from './ui/HUDManager.js';
 import { PhoneOS } from './ui/PhoneOS.js';
 
-const SAVE_KEY = 'soutok_vi_save_v1';
+const SAVE_KEY = 'soutok_vi_save_v2';
 
 class SoutokVIGame {
   constructor() {
@@ -22,45 +22,32 @@ class SoutokVIGame {
     this.elapsed = 0;
     this._saveTimer = 0;
 
-    // 1. Core Unreal-inspired WebGL2 PBR Engine
+    // 1. Core PBR WebGL2 Engine
     this.engine = new EngineCore(this.canvas);
     this.textures = new TextureForge();
     this.atmosphere = new AtmosphereSystem(this.engine);
     this.particles = new ParticleSystem(this.engine.scene);
     this.audio = new AudioEngine();
 
-    // 2. Open World of Soutok (Radotín • Lahovice • Biotop • Klapice • Zbraslav)
+    // 2. Rebuilt Prague Confluence World
     this.world = new SoutokWorld(this.engine.scene, this.textures, this.atmosphere);
-    // Generate PBR sky reflections after world & sky are ready
     this.engine.refreshEnvironmentFromSky(this.atmosphere.sky);
 
     // 3. Gameplay Systems
-    this.vehicleSystem = new VehicleSystem(this.engine.scene, this.world, this.particles, this.audio);
-    this.player = new PlayerController(
-      this.engine.scene,
-      this.engine.camera,
-      this.world,
-      this.vehicleSystem,
-      this.engine
-    );
-    this.weaponSystem = new WeaponSystem(
-      this.engine.scene,
-      this.engine.camera,
-      this.player,
-      this.particles,
-      this.audio,
-      this.engine
-    );
-    this.aiSystem = new AISystem(
-      this.engine.scene,
-      this.world,
-      this.vehicleSystem,
-      this.particles,
-      this.audio
-    );
+    this.vehicleSystem = new VehicleSystem(this.engine.scene, this.world, this.particles, this.audio, this.textures);
+    this.player = new PlayerController(this.engine.scene, this.engine.camera, this.world, this.vehicleSystem, this.engine, this.textures);
+    this.weaponSystem = new WeaponSystem(this.engine.scene, this.engine.camera, this.player, this.particles, this.audio, this.engine);
+    this.aiSystem = new AISystem(this.engine.scene, this.world, this.vehicleSystem, this.particles, this.audio);
 
-    // 4. UI & Controls
     this.hud = new HUDManager();
+
+    // Wire drift combo cash payout!
+    this.vehicleSystem.onDriftBanked = (pts, cash) => {
+      this.player.cash += cash;
+      this.audio.playCashChime();
+      this.hud.toast(`DRIFT ${pts.toLocaleString('cs-CZ')} bodů • +${cash.toLocaleString('cs-CZ')} Kč`);
+    };
+
     this.missionSystem = new MissionSystem(
       this.engine.scene,
       this.player,
@@ -75,21 +62,20 @@ class SoutokVIGame {
           this._saveProgress();
         },
         onOpenWeaponShop: () => {
-          this.phone.openTab('garage');
-          this.hud.toast('🔫 Vítej v Zbraně u Alberta — vyber výbavu!');
+          this.phone.openTab('shop');
+          this.hud.toast('Vítej v Zbraně u Alberta!');
         },
       }
     );
 
-    // Wire Police / Wanted callbacks
     this.aiSystem.onWantedChanged = (stars, reason) => {
-      this.hud.toast(`🚨 POLICIE ČR (${'★'.repeat(stars)})${reason ? ' — ' + reason : ''}`);
+      this.hud.toast(`POLICIE ČR (${'★'.repeat(stars)})${reason ? ' — ' + reason : ''}`);
     };
     this.aiSystem.onWantedEvaded = () => {
-      this.hud.toast('✓ Policie ČR tě ztratila z dohledu!');
+      this.hud.toast('Policie ČR tě ztratila z dohledu!');
     };
     this.aiSystem.onBusted = () => {
-      this.engine.setDesaturate(0.8);
+      this.engine.setDesaturate(0.82);
       this.hud.showStatusScreen('busted', () => {
         this.aiSystem.clearWanted();
         this.player.respawn(600);
@@ -97,7 +83,6 @@ class SoutokVIGame {
       });
     };
 
-    // Input Manager
     this.input = new InputManager(this.canvas, {
       onUserInteract: () => this.audio.unlock(),
       onToggleVehicle: () => {
@@ -106,41 +91,48 @@ class SoutokVIGame {
           this.audio.playUIClick();
           if (this.player.vehicle) {
             this.hud.showRadioToast(this.audio.getStation());
-            if (this.player.vehicle.spec.police) {
-              this.aiSystem.addWanted(2, 'Krádež vozu Policie ČR!');
-            }
+            if (this.player.vehicle.spec.police) this.aiSystem.addWanted(2, 'Krádež vozu Policie ČR!');
+            if (this.player.vehicle.spec.isBoat) this.hud.toast('Pluješ po Vltavě! [F] pro výstup na břeh.');
           }
         }
       },
       onTogglePhone: () => {
         if (!this.started) return;
         this.audio.unlock();
-        this.audio.playUIClick();
+        if (this.hud.mapOpen) this.hud.setMapOpen(false, this.input);
         this.phone.toggle();
+      },
+      onToggleMap: () => {
+        if (!this.started) return;
+        this.audio.unlock();
+        if (this.phone.open) this.phone.setOpen(false);
+        this.hud.setMapOpen(!this.hud.mapOpen, this.input);
       },
       onCloseOverlays: () => {
         if (this.phone.open) this.phone.setOpen(false);
+        if (this.hud.mapOpen) this.hud.setMapOpen(false, this.input);
       },
       onNextRadio: () => {
-        if (this.player.vehicle) {
-          const st = this.audio.nextStation(1);
-          this.hud.showRadioToast(st);
-        }
+        if (this.player.vehicle) this.hud.showRadioToast(this.audio.nextStation(1));
       },
       onCycleTime: () => {
         const p = this.atmosphere.cyclePreset();
-        this.hud.toast(`☀ Atmosféra: ${p.label} (${p.clock})`);
+        this.hud.toast(`Atmosféra: ${p.label} (${p.clock})`);
+        this._saveProgress();
+      },
+      onToggleWeather: () => {
+        const w = this.atmosphere.toggleWeather();
+        this.hud.toast(w === 'rain' ? 'Neonový déšť zapnut!' : 'Počasí: Jasno');
+        this._saveProgress();
       },
       onSwitchChar: () => {
         const next = this.player.switchProtagonist();
         if (next) {
           this.audio.playUIClick();
-          this.hud.toast(`⚡ Přepínám na: ${next.name} (${next.role})`);
+          this.hud.toast(`Přepínám na: ${next.name} (${next.role})`);
         }
       },
-      onSelectWeapon: (idx) => {
-        this.weaponSystem.select(idx);
-      },
+      onSelectWeapon: (idx) => this.weaponSystem.select(idx),
     });
 
     this.phone = new PhoneOS({
@@ -153,6 +145,15 @@ class SoutokVIGame {
       engine: this.engine,
       hud: this.hud,
       input: this.input,
+      onResetSave: () => {
+        localStorage.removeItem(SAVE_KEY);
+        localStorage.removeItem('soutok_vi_save_v1');
+        this.player.cash = 2500;
+        this.missionSystem.completedIds.clear();
+        this.missionSystem.foundPackages.clear();
+        this.missionSystem.stuntCount = 0;
+        this.hud.toast('Uložená hra byla resetována.');
+      },
     });
 
     this._loadProgress();
@@ -163,14 +164,22 @@ class SoutokVIGame {
 
   _loadProgress() {
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
+      const raw = localStorage.getItem(SAVE_KEY) || localStorage.getItem('soutok_vi_save_v1');
       if (!raw) return;
       const data = JSON.parse(raw);
       if (typeof data.cash === 'number') this.player.cash = data.cash;
       if (Array.isArray(data.completed)) data.completed.forEach((id) => this.missionSystem.completedIds.add(id));
       if (Array.isArray(data.packages)) data.packages.forEach((id) => this.missionSystem.foundPackages.add(id));
-      if (Array.isArray(data.weapons)) {
-        data.weapons.forEach((wid) => this.weaponSystem.unlockAndRefill(wid));
+      if (typeof data.stunts === 'number') this.missionSystem.stuntCount = data.stunts;
+      if (Array.isArray(data.weapons)) data.weapons.forEach((wid) => this.weaponSystem.unlockAndRefill(wid));
+      if (data.timePreset) this.atmosphere.applyPreset(data.timePreset);
+      if (data.weather) this.atmosphere.setWeather(data.weather);
+      if (data.quality) this.engine.applyQuality(data.quality);
+      if (data.radioId) this.audio.setStationById(data.radioId);
+
+      const badge = document.getElementById('title-save-badge');
+      if (badge) {
+        badge.textContent = `${Math.floor(this.player.cash).toLocaleString('cs-CZ')} Kč • MISE ${this.missionSystem.completedIds.size}/${MISSIONS.length} • ${this.missionSystem.foundPackages.size}/10`;
       }
     } catch (_) {}
   }
@@ -181,7 +190,12 @@ class SoutokVIGame {
         cash: Math.floor(this.player.cash),
         completed: [...this.missionSystem.completedIds],
         packages: [...this.missionSystem.foundPackages],
+        stunts: this.missionSystem.stuntCount,
         weapons: this.weaponSystem.arsenal.filter((w) => w.unlocked).map((w) => w.id),
+        timePreset: this.atmosphere.currentPresetId,
+        weather: this.atmosphere.weather,
+        quality: this.engine.quality,
+        radioId: this.audio.getStation().id,
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
     } catch (_) {}
@@ -192,7 +206,6 @@ class SoutokVIGame {
     const titleEl = document.getElementById('title-screen');
     const hudEl = document.getElementById('hud-root');
 
-    // Quality selector on Title Screen
     document.querySelectorAll('[data-title-q]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.titleQ === this.engine.quality);
       btn.onclick = () => {
@@ -203,7 +216,6 @@ class SoutokVIGame {
       };
     });
 
-    // Character selector on Title Screen (Marek / Klára)
     document.querySelectorAll('[data-title-char]').forEach((btn) => {
       btn.onclick = () => {
         this.player.activeId = btn.dataset.titleChar;
@@ -213,41 +225,54 @@ class SoutokVIGame {
       };
     });
 
-    if (startBtn) {
-      startBtn.onclick = () => {
-        this.audio.unlock();
-        this.audio.playMissionPassed();
-        this.started = true;
-        titleEl?.classList.add('hidden');
-        hudEl?.classList.add('active');
-        this.input.setEnabled(true);
-        this.hud.toast('Vítej v SOUTOK VI! [F] Auto • [P] iSoutok Mobil • [TAB] Marek/Klára • [Q] Zbraně', 6);
-      };
-    }
+    startBtn?.addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.playMissionPassed();
+      this.started = true;
+      this.player.snapCameraToActive();
+      titleEl?.classList.add('hidden');
+      hudEl?.classList.add('active');
+      this.input.setEnabled(true);
+      this.hud.toast('Vítej v SOUTOK VI! [F] Auto/Člun • [M] Mapa • [P] iSoutok • [V] Déšť', 5.5);
+    });
 
-    // Quick HUD buttons (works on both desktop click & phone tap!)
-    const btnPhone = document.getElementById('hud-btn-phone');
-    if (btnPhone) btnPhone.onclick = () => { this.audio.unlock(); this.phone.toggle(); };
+    // Quick HUD & Map triggers
+    document.getElementById('hud-btn-phone')?.addEventListener('click', () => { this.audio.unlock(); this.phone.toggle(); });
+    document.getElementById('hud-btn-map')?.addEventListener('click', () => {
+      this.audio.unlock();
+      if (this.phone.open) this.phone.setOpen(false);
+      this.hud.setMapOpen(!this.hud.mapOpen, this.input);
+    });
+    document.getElementById('radar-wrap')?.addEventListener('click', () => {
+      if (!this.started) return;
+      this.audio.unlock();
+      if (this.phone.open) this.phone.setOpen(false);
+      this.hud.setMapOpen(true, this.input);
+    });
+    document.getElementById('map-close')?.addEventListener('click', () => this.hud.setMapOpen(false, this.input));
+    document.getElementById('full-map-canvas')?.addEventListener('click', (e) => {
+      const worldPt = this.hud.mapClickToWorld(e.clientX, e.clientY);
+      if (worldPt) {
+        this.missionSystem.setWaypoint(worldPt.x, worldPt.z, 'Vlastní bod');
+        this.hud.setMapOpen(false, this.input);
+      }
+    });
+    document.getElementById('hud-btn-time')?.addEventListener('click', () => {
+      this.audio.unlock();
+      const p = this.atmosphere.cyclePreset();
+      this.hud.toast(`Atmosféra: ${p.label} (${p.clock})`);
+    });
+    document.getElementById('hud-btn-weather')?.addEventListener('click', () => {
+      this.audio.unlock();
+      const w = this.atmosphere.toggleWeather();
+      this.hud.toast(w === 'rain' ? 'Neonový déšť zapnut!' : 'Počasí: Jasno');
+    });
+    document.getElementById('hud-btn-switch')?.addEventListener('click', () => {
+      this.audio.unlock();
+      const next = this.player.switchProtagonist();
+      if (next) this.hud.toast(`Přepínám na: ${next.name}`);
+    });
 
-    const btnTime = document.getElementById('hud-btn-time');
-    if (btnTime) {
-      btnTime.onclick = () => {
-        this.audio.unlock();
-        const p = this.atmosphere.cyclePreset();
-        this.hud.toast(`☀ Atmosféra: ${p.label} (${p.clock})`);
-      };
-    }
-
-    const btnSwitch = document.getElementById('hud-btn-switch');
-    if (btnSwitch) {
-      btnSwitch.onclick = () => {
-        this.audio.unlock();
-        const next = this.player.switchProtagonist();
-        if (next) this.hud.toast(`⚡ Přepínám na: ${next.name}`);
-      };
-    }
-
-    // Mobile Touch Controls binding
     const touchRoot = document.getElementById('touch-controls');
     if (this.input.isTouch && touchRoot) {
       touchRoot.classList.add('enabled');
@@ -265,7 +290,6 @@ class SoutokVIGame {
           nitro: document.getElementById('tb-nitro'),
         }
       );
-
       const bindTap = (id, fn) => {
         const el = document.getElementById(id);
         if (el) el.addEventListener('touchstart', (e) => { e.preventDefault(); this.audio.unlock(); fn(); }, { passive: false });
@@ -289,13 +313,13 @@ class SoutokVIGame {
     const dt = realDt * this.engine.timeScale;
     this.elapsed += dt;
 
-    // 1. Live Title Screen Sweeping Aerial Drone Camera over Soutok Confluence!
+    // 1. Live sweeping cinema camera over Lahovický most, Vltava riverboat & Zbraslav skyline!
     if (!this.started) {
-      const ang = this.elapsed * 0.11;
-      const cx = 42 + Math.cos(ang) * 165;
-      const cz = 15 + Math.sin(ang) * 155;
-      this.engine.camera.position.set(cx, 54 + Math.sin(ang * 1.7) * 10, cz);
-      this.engine.camera.lookAt(55, 4, 25);
+      const ang = this.elapsed * 0.1;
+      const cx = 148 + Math.cos(ang) * 145;
+      const cz = -35 + Math.sin(ang) * 145;
+      this.engine.camera.position.set(cx, 44 + Math.sin(ang * 1.4) * 11, cz);
+      this.engine.camera.lookAt(55, 6, -45);
 
       this.world.update(dt, this.elapsed);
       this.atmosphere.update(dt, this.engine.camera.position);
@@ -305,15 +329,12 @@ class SoutokVIGame {
       return;
     }
 
-    // 2. Sample unified controls
     const inp = this.input.sample(!!this.player.vehicle);
-
-    // Bullet-time slow-mo when holding Q Weapon Wheel (just like GTA V/VI!)
-    const wheelOpen = inp.wheelHeld && !this.player.vehicle && !this.phone.open && !this.player.dead && !this.player.busted;
+    const wheelOpen =
+      inp.wheelHeld && !this.player.vehicle && !this.phone.open && !this.hud.mapOpen && !this.player.dead && !this.player.busted;
     this.engine.targetTimeScale = wheelOpen ? 0.22 : 1.0;
     this.hud.updateWeaponWheel(wheelOpen, this.weaponSystem);
 
-    // 3. Step Simulation
     const wasDead = this.player.dead;
     this.player.update(dt, realDt, inp, this.atmosphere.nightFactor, (dist, airTime) => {
       this.missionSystem.handleStuntJump(dist, airTime);
@@ -327,7 +348,6 @@ class SoutokVIGame {
     }
 
     this.weaponSystem.update(dt, inp, this.aiSystem, (crimeType, pos) => {
-      // Firing weapons inside urban Radotín / Zbraslav (away from wild boar forest) alerts Policie ČR!
       if (crimeType === 'gunfire' && pos.z < 145 && Math.random() < 0.28) {
         this.aiSystem.addWanted(1, 'Střelba ve městě!');
       }
@@ -340,22 +360,25 @@ class SoutokVIGame {
     this.particles.update(dt);
     this.atmosphere.update(dt, this.player.position);
 
-    // 4. Procedural Audio & Engine Synth
     const veh = this.player.vehicle;
     const speedKmh = veh ? veh.speed * 3.6 : 0;
+    const gear = veh ? (speedKmh < 28 ? 1 : speedKmh < 62 ? 2 : speedKmh < 105 ? 3 : speedKmh < 148 ? 4 : speedKmh < 192 ? 5 : 6) : 1;
     const rpm01 = veh ? ((speedKmh % 48) / 48) * 0.65 + Math.min(1, speedKmh / 180) * 0.35 : 0;
     this.audio.updateContinuous(realDt, {
       inVehicle: !!veh,
+      isBoat: veh ? !!veh.spec.isBoat : false,
       speedKmh,
       rpm01,
+      gear,
       drifting: veh ? veh.drifting : false,
       nitro: veh ? veh.usingNitro : false,
       policeProximity01: this.aiSystem.policeProximity01,
+      raining: this.atmosphere.weather === 'rain',
     });
 
-    // 5. Update HUD & Render Frame
     this.hud.update(realDt, {
       player: this.player,
+      vehicleSystem: this.vehicleSystem,
       weaponSystem: this.weaponSystem,
       aiSystem: this.aiSystem,
       missionSystem: this.missionSystem,
@@ -369,7 +392,6 @@ class SoutokVIGame {
     this.engine.applyCameraShake();
     this.engine.render();
 
-    // Periodic autosave
     this._saveTimer += realDt;
     if (this._saveTimer > 10) {
       this._saveTimer = 0;

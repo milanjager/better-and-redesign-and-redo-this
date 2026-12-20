@@ -1,7 +1,3 @@
-/**
- * InputManager — Unified Keyboard + Mouse PointerLock/Drag + Mobile Touch Controls.
- * Automatically activates sleek touch thumbstick & contextual buttons on touchscreens.
- */
 export class InputManager {
   constructor(canvas, callbacks = {}) {
     this.canvas = canvas;
@@ -9,7 +5,7 @@ export class InputManager {
     this.keys = new Set();
     this.isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     this.enabled = false;
-    this.uiBlocked = false; // true when Phone or Title screen is open
+    this.uiBlocked = false;
 
     this.state = {
       forward: false,
@@ -72,17 +68,19 @@ export class InputManager {
       if (!this.enabled) return;
       const code = e.code;
 
-      // Global shortcuts even if Phone open
-      if (code === 'KeyP' || code === 'Escape') {
-        if (code === 'KeyP') {
-          e.preventDefault();
-          this.cb.onTogglePhone?.();
-          return;
-        }
-        if (code === 'Escape' && this.uiBlocked) {
-          this.cb.onCloseOverlays?.();
-          return;
-        }
+      if (code === 'KeyP') {
+        e.preventDefault();
+        this.cb.onTogglePhone?.();
+        return;
+      }
+      if (code === 'KeyM') {
+        e.preventDefault();
+        this.cb.onToggleMap?.();
+        return;
+      }
+      if (code === 'Escape' && this.uiBlocked) {
+        this.cb.onCloseOverlays?.();
+        return;
       }
 
       if (this.uiBlocked) return;
@@ -96,13 +94,16 @@ export class InputManager {
         if (code === 'KeyH') this.state.hornJustPressed = true;
         if (code === 'KeyN') this.cb.onNextRadio?.();
         if (code === 'KeyT') this.cb.onCycleTime?.();
+        if (code === 'KeyV') this.cb.onToggleWeather?.();
         if (code === 'Tab') this.cb.onSwitchChar?.();
         if (code === 'Digit1') this.cb.onSelectWeapon?.(0);
         if (code === 'Digit2') this.cb.onSelectWeapon?.(1);
         if (code === 'Digit3') this.cb.onSelectWeapon?.(2);
         if (code === 'Digit4') this.cb.onSelectWeapon?.(3);
+        if (code === 'KeyQ' && document.pointerLockElement === this.canvas) {
+          document.exitPointerLock?.();
+        }
       }
-
       this.keys.add(code);
     });
 
@@ -123,13 +124,11 @@ export class InputManager {
     let lastY = 0;
 
     this.canvas.addEventListener('mousedown', (e) => {
-      if (!this.enabled || this.uiBlocked) return;
+      if (!this.enabled || this.uiBlocked || this.keys.has('KeyQ')) return;
       this.cb.onUserInteract?.();
       if (e.button === 0) {
         if (!this.isTouch && document.pointerLockElement !== this.canvas) {
-          try {
-            this.canvas.requestPointerLock?.();
-          } catch (_) {}
+          try { this.canvas.requestPointerLock?.(); } catch (_) {}
         }
         this.state.fire = true;
         this.state.fireJustPressed = true;
@@ -142,12 +141,8 @@ export class InputManager {
     });
 
     window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) {
-        this.state.fire = false;
-        dragging = false;
-      } else if (e.button === 2) {
-        this.state.aim = false;
-      }
+      if (e.button === 0) { this.state.fire = false; dragging = false; }
+      else if (e.button === 2) this.state.aim = false;
     });
 
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -171,40 +166,31 @@ export class InputManager {
   }
 
   _bindTouch() {
-    // Camera drag on the 3D canvas
-    this.canvas.addEventListener(
-      'touchstart',
-      (e) => {
-        if (!this.enabled || this.uiBlocked) return;
-        this.cb.onUserInteract?.();
-        for (const t of e.changedTouches) {
-          if (t.clientX > window.innerWidth * 0.35 && !this._touchLook.active) {
-            this._touchLook.active = true;
-            this._touchLook.id = t.identifier;
-            this._touchLook.lastX = t.clientX;
-            this._touchLook.lastY = t.clientY;
-          }
+    this.canvas.addEventListener('touchstart', (e) => {
+      if (!this.enabled || this.uiBlocked) return;
+      this.cb.onUserInteract?.();
+      for (const t of e.changedTouches) {
+        if (t.clientX > window.innerWidth * 0.35 && !this._touchLook.active) {
+          this._touchLook.active = true;
+          this._touchLook.id = t.identifier;
+          this._touchLook.lastX = t.clientX;
+          this._touchLook.lastY = t.clientY;
         }
-      },
-      { passive: true }
-    );
+      }
+    }, { passive: true });
 
-    this.canvas.addEventListener(
-      'touchmove',
-      (e) => {
-        if (!this._touchLook.active) return;
-        for (const t of e.changedTouches) {
-          if (t.identifier === this._touchLook.id) {
-            this.state.lookDeltaX += (t.clientX - this._touchLook.lastX) * 1.9;
-            this.state.lookDeltaY += (t.clientY - this._touchLook.lastY) * 1.6;
-            this._touchLook.lastX = t.clientX;
-            this._touchLook.lastY = t.clientY;
-            this.state.mouseLooking = true;
-          }
+    this.canvas.addEventListener('touchmove', (e) => {
+      if (!this._touchLook.active) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === this._touchLook.id) {
+          this.state.lookDeltaX += (t.clientX - this._touchLook.lastX) * 1.9;
+          this.state.lookDeltaY += (t.clientY - this._touchLook.lastY) * 1.6;
+          this._touchLook.lastX = t.clientX;
+          this._touchLook.lastY = t.clientY;
+          this.state.mouseLooking = true;
         }
-      },
-      { passive: true }
-    );
+      }
+    }, { passive: true });
 
     const endLook = (e) => {
       for (const t of e.changedTouches) {
@@ -218,36 +204,25 @@ export class InputManager {
     this.canvas.addEventListener('touchcancel', endLook, { passive: true });
   }
 
-  /** Bind DOM elements for virtual thumbstick & mobile action pads */
   bindTouchUI(stickZone, stickKnob, buttons) {
     if (stickZone && stickKnob) {
-      stickZone.addEventListener(
-        'touchstart',
-        (e) => {
-          e.preventDefault();
-          this.cb.onUserInteract?.();
-          const t = e.changedTouches[0];
-          const rect = stickZone.getBoundingClientRect();
-          this._touchStick.active = true;
-          this._touchStick.id = t.identifier;
-          this._touchStick.startX = rect.left + rect.width * 0.5;
-          this._touchStick.startY = rect.top + rect.height * 0.5;
-          this._updateStick(t.clientX, t.clientY, stickKnob);
-        },
-        { passive: false }
-      );
-      stickZone.addEventListener(
-        'touchmove',
-        (e) => {
-          e.preventDefault();
-          for (const t of e.changedTouches) {
-            if (t.identifier === this._touchStick.id) {
-              this._updateStick(t.clientX, t.clientY, stickKnob);
-            }
-          }
-        },
-        { passive: false }
-      );
+      stickZone.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        this.cb.onUserInteract?.();
+        const t = e.changedTouches[0];
+        const rect = stickZone.getBoundingClientRect();
+        this._touchStick.active = true;
+        this._touchStick.id = t.identifier;
+        this._touchStick.startX = rect.left + rect.width * 0.5;
+        this._touchStick.startY = rect.top + rect.height * 0.5;
+        this._updateStick(t.clientX, t.clientY, stickKnob);
+      }, { passive: false });
+      stickZone.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+        for (const t of e.changedTouches) {
+          if (t.identifier === this._touchStick.id) this._updateStick(t.clientX, t.clientY, stickKnob);
+        }
+      }, { passive: false });
       const resetStick = (e) => {
         for (const t of e.changedTouches) {
           if (t.identifier === this._touchStick.id) {
@@ -264,26 +239,18 @@ export class InputManager {
 
     const bindHold = (el, key, onPress = null) => {
       if (!el) return;
-      el.addEventListener(
-        'touchstart',
-        (e) => {
-          e.preventDefault();
-          this.cb.onUserInteract?.();
-          this._touchBtns[key] = true;
-          if (onPress) onPress();
-        },
-        { passive: false }
-      );
-      const release = () => {
-        this._touchBtns[key] = false;
-      };
+      el.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        this.cb.onUserInteract?.();
+        this._touchBtns[key] = true;
+        if (onPress) onPress();
+      }, { passive: false });
+      const release = () => { this._touchBtns[key] = false; };
       el.addEventListener('touchend', release, { passive: true });
       el.addEventListener('touchcancel', release, { passive: true });
     };
 
-    bindHold(buttons.fire, 'fire', () => {
-      this.state.fireJustPressed = true;
-    });
+    bindHold(buttons.fire, 'fire', () => { this.state.fireJustPressed = true; });
     bindHold(buttons.aim, 'aim');
     bindHold(buttons.jump, 'jump');
     bindHold(buttons.sprint, 'sprint');
@@ -294,14 +261,11 @@ export class InputManager {
   }
 
   _updateStick(cx, cy, knob) {
-    const maxR = 42;
+    const maxR = 40;
     let dx = cx - this._touchStick.startX;
     let dy = cy - this._touchStick.startY;
     const dist = Math.hypot(dx, dy);
-    if (dist > maxR) {
-      dx = (dx / dist) * maxR;
-      dy = (dy / dist) * maxR;
-    }
+    if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
     this._touchStick.dx = dx / maxR;
     this._touchStick.dy = dy / maxR;
     knob.style.transform = `translate(${dx}px, ${dy}px)`;

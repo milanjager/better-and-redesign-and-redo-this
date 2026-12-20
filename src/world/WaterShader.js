@@ -117,11 +117,7 @@ export function createWaterMaterial({ isBiotop = false, flowDir = [0, 1] } = {})
         float fogFactor = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
         col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-        gl_FragColor = vec4(col, isAlpha(uIsBiotop));
-      }
-
-      float isAlpha(float bio) {
-        return mix(0.95, 0.88, bio);
+        gl_FragColor = vec4(col, mix(0.95, 0.88, uIsBiotop));
       }
     `,
     transparent: true,
