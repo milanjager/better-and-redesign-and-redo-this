@@ -28,7 +28,7 @@ export class AISystem {
 
   _spawnAmbientTraffic() {
     const types = ['rado_rs', 'zbraslav_v8', 'radotin_110r', 'klapice_4x4', 'vltava_gt'];
-    const colors = [0x38bdf8, 0xf43f5e, 0xf4c430, 0x34d399, 0xa29bfe, 0xe8edf4, 0xfb923c];
+    const colors = [0x2c3e50, 0x9b2226, 0xd4a373, 0x2f5233, 0x5c677d, 0xe8edf2, 0x1b4965];
     for (let i = 0; i < TRAFFIC_LOOP.length; i++) {
       const wp = TRAFFIC_LOOP[i];
       const next = TRAFFIC_LOOP[(i + 1) % TRAFFIC_LOOP.length];
@@ -50,36 +50,35 @@ export class AISystem {
       [165, 70], [225, 160], [240, 175], [185, -50], [185, 25], [-105, -60],
       [-65, 178], [140, 12], [140, -18], [-200, -125],
     ];
-    const coatColors = [0x3b82f6, 0xec4899, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xe11d48, 0x64748b, 0x14b8a6];
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xe6bc9c, roughness: 0.7 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.8 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0x3a261a, roughness: 0.75 });
+    const coatColors = [0x3a4f66, 0x6c4c3f, 0x2e4c44, 0x4a5568, 0x7c3a44, 0x52525c, 0x2c3e50, 0x8a7968];
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xe6bc9c, roughness: 0.68 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x242934, roughness: 0.82 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x3a261a, roughness: 0.78 });
 
     spots.forEach(([x, z], idx) => {
       const g = new THREE.Group();
-      const coat = new THREE.Mesh(
-        new THREE.BoxGeometry(0.45, 0.62, 0.25),
-        new THREE.MeshStandardMaterial({ color: coatColors[idx % coatColors.length], roughness: 0.65 })
-      );
+      const coatMat = new THREE.MeshStandardMaterial({ color: coatColors[idx % coatColors.length], roughness: 0.72 });
+      const coat = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.34, 5, 10), coatMat);
+      coat.scale.set(1.12, 1.0, 0.76);
       coat.position.y = 1.1;
       coat.castShadow = true;
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.29, 0.28), skinMat);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 10, 10), skinMat);
       head.position.y = 1.62;
-      const hair = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.3), hairMat);
-      hair.position.y = 1.78;
+      const hair = new THREE.Mesh(new THREE.SphereGeometry(0.155, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
+      hair.position.y = 1.64;
 
-      const makeLimb = (w, h, d, mat, xOff, yPivot, yOff) => {
+      const makeLimb = (r, len, mat, xOff, yPivot, yOff) => {
         const p = new THREE.Group();
         p.position.set(xOff, yPivot, 0);
-        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 8), mat);
         m.position.y = yOff;
         p.add(m);
         return p;
       };
-      const leftLeg = makeLimb(0.16, 0.74, 0.18, pantsMat, -0.11, 0.78, -0.37);
-      const rightLeg = makeLimb(0.16, 0.74, 0.18, pantsMat, 0.11, 0.78, -0.37);
-      const leftArm = makeLimb(0.13, 0.52, 0.15, coat.material, -0.3, 1.38, -0.25);
-      const rightArm = makeLimb(0.13, 0.52, 0.15, coat.material, 0.3, 1.38, -0.25);
+      const leftLeg = makeLimb(0.078, 0.54, pantsMat, -0.11, 0.78, -0.35);
+      const rightLeg = makeLimb(0.078, 0.54, pantsMat, 0.11, 0.78, -0.35);
+      const leftArm = makeLimb(0.06, 0.38, coatMat, -0.26, 1.35, -0.24);
+      const rightArm = makeLimb(0.06, 0.38, coatMat, 0.26, 1.35, -0.24);
 
       g.add(coat, head, hair, leftLeg, rightLeg, leftArm, rightArm);
       g.position.set(x, Math.max(0, getSurfaceHeight(x, z)), z);
@@ -118,41 +117,40 @@ export class AISystem {
     const scale = isPiglet ? 0.56 : 1.08;
     const furMat = new THREE.MeshStandardMaterial({ color: isPiglet ? 0x805a3a : 0x3b2b22, roughness: 0.9 });
 
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.62, 1.36), furMat);
-    body.position.y = 0.54;
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, 0.85, 6, 12), furMat);
+    body.rotation.x = Math.PI / 2;
+    body.position.y = 0.58;
     body.castShadow = true;
-    // Hairy ridge crest
-    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 1.0), new THREE.MeshStandardMaterial({ color: 0x261a14 }));
-    crest.position.set(0, 0.88, 0.1);
-    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.48), new THREE.MeshStandardMaterial({ color: 0x4d3428, roughness: 0.85 }));
-    snout.position.set(0, 0.5, 0.82);
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.1), new THREE.MeshStandardMaterial({ color: 0xb07c6b }));
-    nose.position.set(0, 0.48, 1.08);
-    g.add(body, crest, snout, nose);
+    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.52, 10), new THREE.MeshStandardMaterial({ color: 0x4b3528, roughness: 0.88 }));
+    snout.rotation.x = Math.PI / 2;
+    snout.position.set(0, 0.52, 0.82);
+    const nose = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 10), new THREE.MeshStandardMaterial({ color: 0x9c6e60 }));
+    nose.rotation.x = Math.PI / 2;
+    nose.position.set(0, 0.5, 1.07);
+    g.add(body, snout, nose);
 
-    // Ears
     for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 0.12), furMat);
-      ear.position.set(s * 0.28, 0.88, 0.54);
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.18, 6), furMat);
+      ear.position.set(s * 0.2, 0.86, 0.52);
       g.add(ear);
     }
 
     if (!isPiglet) {
-      const tuskMat = new THREE.MeshStandardMaterial({ color: 0xf6f0e2 });
+      const tuskMat = new THREE.MeshStandardMaterial({ color: 0xf4ede0 });
       for (const s of [-1, 1]) {
-        const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.26, 5), tuskMat);
-        tusk.position.set(s * 0.18, 0.46, 0.99);
-        tusk.rotation.x = 0.65;
+        const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.24, 6), tuskMat);
+        tusk.position.set(s * 0.16, 0.48, 0.94);
+        tusk.rotation.x = 0.72;
         g.add(tusk);
       }
     }
 
     const legs = [];
-    for (const lx of [-0.24, 0.24]) {
-      for (const lz of [-0.42, 0.42]) {
+    for (const lx of [-0.2, 0.2]) {
+      for (const lz of [-0.36, 0.36]) {
         const p = new THREE.Group();
-        p.position.set(lx, 0.36, lz);
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.14), furMat);
+        p.position.set(lx, 0.38, lz);
+        const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.28, 4, 8), furMat);
         leg.position.y = -0.18;
         p.add(leg);
         g.add(p);

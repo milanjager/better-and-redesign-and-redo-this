@@ -313,13 +313,13 @@ class SoutokVIGame {
     const dt = realDt * this.engine.timeScale;
     this.elapsed += dt;
 
-    // 1. Live sweeping cinema camera over Lahovický most, Vltava riverboat & Zbraslav skyline!
+    // 1. Unobstructed sweeping golden-hour aerial view straight down Vltava river channel!
     if (!this.started) {
-      const ang = this.elapsed * 0.1;
-      const cx = 148 + Math.cos(ang) * 145;
-      const cz = -35 + Math.sin(ang) * 145;
-      this.engine.camera.position.set(cx, 44 + Math.sin(ang * 1.4) * 11, cz);
-      this.engine.camera.lookAt(55, 6, -45);
+      const ang = this.elapsed * 0.08;
+      const cx = 95 + Math.sin(ang) * 20;
+      const cz = 48 + Math.cos(ang * 0.7) * 28;
+      this.engine.camera.position.set(cx, 19 + Math.sin(ang * 1.1) * 4, cz);
+      this.engine.camera.lookAt(95, 7, -85);
 
       this.world.update(dt, this.elapsed);
       this.atmosphere.update(dt, this.engine.camera.position);

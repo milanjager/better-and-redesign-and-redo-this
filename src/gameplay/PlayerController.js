@@ -65,87 +65,93 @@ export class PlayerController {
 
   _createCharacter(spec) {
     const group = new THREE.Group();
-    const skinMat = new THREE.MeshStandardMaterial({ color: spec.skinColor, roughness: 0.62 });
-    const jacketMat = new THREE.MeshStandardMaterial({ color: spec.jacketColor, roughness: 0.48, metalness: 0.18 });
-    const shirtMat = new THREE.MeshStandardMaterial({ color: spec.shirtColor, roughness: 0.46 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: spec.pantsColor, roughness: 0.78 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: spec.hairColor, roughness: 0.68 });
-    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.45 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: spec.skinColor, roughness: 0.65 });
+    const jacketMat = new THREE.MeshStandardMaterial({ color: spec.jacketColor, roughness: 0.56, metalness: 0.08 });
+    const shirtMat = new THREE.MeshStandardMaterial({ color: spec.shirtColor, roughness: 0.58 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: spec.pantsColor, roughness: 0.8 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: spec.hairColor, roughness: 0.72 });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xe6e8ec, roughness: 0.52 });
 
-    // Torso group for breathing bob
+    // Sculpted human torso (rounded shoulder capsule, NOT a Minecraft box!)
     const torsoGroup = new THREE.Group();
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.64, 0.28), jacketMat);
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.21, 0.34, 6, 12), jacketMat);
+    torso.scale.set(1.18, 1.0, 0.74);
     torso.position.y = 1.15;
     torso.castShadow = true;
     torsoGroup.add(torso);
 
-    const shirt = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.56, 0.3), shirtMat);
-    shirt.position.y = 1.14;
+    const shirt = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.44, 10), shirtMat);
+    shirt.position.set(0, 1.16, 0.11);
     torsoGroup.add(shirt);
 
-    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 0.3), new THREE.MeshStandardMaterial({ color: 0x101319 }));
-    belt.position.y = 0.84;
-    torsoGroup.add(belt);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.12, 10), skinMat);
+    neck.position.y = 1.49;
+    torsoGroup.add(neck);
 
-    // Rounded head + sculpted hair + shades
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.33, 0.31), skinMat);
-    head.position.y = 1.67;
+    // Smooth sculpted head + natural hair dome + sunglasses
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 12), skinMat);
+    head.scale.set(0.95, 1.08, 0.96);
+    head.position.y = 1.66;
     head.castShadow = true;
     torsoGroup.add(head);
 
-    const hair = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, 0.35), hairMat);
-    hair.position.set(0, 1.83, -0.02);
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.165, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
+    hair.position.set(0, 1.68, -0.02);
     torsoGroup.add(hair);
 
     if (spec.hasPonytail) {
-      const pony = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.14), hairMat);
-      pony.position.set(0, 1.64, -0.2);
-      pony.rotation.x = 0.25;
+      const pony = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.22, 4, 8), hairMat);
+      pony.position.set(0, 1.56, -0.17);
+      pony.rotation.x = 0.28;
       torsoGroup.add(pony);
     }
 
     const shades = new THREE.Mesh(
-      new THREE.BoxGeometry(0.29, 0.075, 0.08),
-      new THREE.MeshStandardMaterial({ color: 0x090c14, metalness: 0.92, roughness: 0.08 })
+      new THREE.BoxGeometry(0.23, 0.055, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0x0b0e14, metalness: 0.9, roughness: 0.08 })
     );
-    shades.position.set(0, 1.7, 0.15);
+    shades.position.set(0, 1.67, 0.125);
     torsoGroup.add(shades);
 
     group.add(torsoGroup);
 
-    const makeLimb = (w, h, d, mat, yPivot, yOffset) => {
+    const makeLimb = (r, len, mat, yPivot, yOffset) => {
       const p = new THREE.Group();
       p.position.y = yPivot;
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 5, 10), mat);
       m.position.y = yOffset;
       m.castShadow = true;
       p.add(m);
       return p;
     };
 
-    const leftArm = makeLimb(0.15, 0.58, 0.17, jacketMat, 1.42, -0.27);
-    leftArm.position.x = -0.35;
-    const rightArm = makeLimb(0.15, 0.58, 0.17, jacketMat, 1.42, -0.27);
-    rightArm.position.x = 0.35;
+    const leftArm = makeLimb(0.068, 0.42, jacketMat, 1.38, -0.26);
+    leftArm.position.x = -0.29;
+    const rightArm = makeLimb(0.068, 0.42, jacketMat, 1.38, -0.26);
+    rightArm.position.x = 0.29;
 
-    // Distinct 3D gun props (pistol / smg / shotgun)
+    // Hands
+    for (const arm of [leftArm, rightArm]) {
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.058, 8, 8), skinMat);
+      hand.position.y = -0.52;
+      arm.add(hand);
+    }
+
     const gunGroup = new THREE.Group();
     gunGroup.position.set(0, -0.5, 0.22);
     const gunMat = new THREE.MeshStandardMaterial({ color: 0x1b202a, metalness: 0.85, roughness: 0.24 });
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x6e4427, roughness: 0.72 });
 
-    const pistol = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.12, 0.34), gunMat);
+    const pistol = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.11, 0.32), gunMat);
     const smg = new THREE.Group();
-    smg.add(new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.14, 0.52), gunMat));
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.08), gunMat);
-    mag.position.set(0, -0.14, 0.08);
-    const dot = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.08), new THREE.MeshBasicMaterial({ color: 0xff3b5c }));
-    dot.position.set(0, 0.09, 0.02);
-    smg.add(mag, dot);
+    smg.add(new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.13, 0.5), gunMat));
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.17, 0.075), gunMat);
+    mag.position.set(0, -0.13, 0.08);
+    smg.add(mag);
 
     const shotgun = new THREE.Group();
-    shotgun.add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.11, 0.78), gunMat));
-    const pump = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.24), woodMat);
+    shotgun.add(new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.1, 0.76), gunMat));
+    const pump = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.095, 0.24), woodMat);
     pump.position.set(0, -0.04, 0.12);
     shotgun.add(pump);
 
@@ -153,16 +159,17 @@ export class PlayerController {
     gunGroup.visible = false;
     rightArm.add(gunGroup);
 
-    const leftLeg = makeLimb(0.19, 0.78, 0.21, pantsMat, 0.82, -0.39);
-    leftLeg.position.x = -0.135;
-    const rightLeg = makeLimb(0.19, 0.78, 0.21, pantsMat, 0.82, -0.39);
-    rightLeg.position.x = 0.135;
+    const leftLeg = makeLimb(0.088, 0.58, pantsMat, 0.82, -0.37);
+    leftLeg.position.x = -0.12;
+    const rightLeg = makeLimb(0.088, 0.58, pantsMat, 0.82, -0.37);
+    rightLeg.position.x = 0.12;
 
-    const lShoe = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.29), shoeMat);
-    lShoe.position.set(0, -0.76, 0.04);
+    const shoeGeo = new THREE.BoxGeometry(0.14, 0.1, 0.26);
+    const lShoe = new THREE.Mesh(shoeGeo, shoeMat);
+    lShoe.position.set(0, -0.75, 0.05);
     leftLeg.add(lShoe);
-    const rShoe = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.29), shoeMat);
-    rShoe.position.set(0, -0.76, 0.04);
+    const rShoe = new THREE.Mesh(shoeGeo, shoeMat);
+    rShoe.position.set(0, -0.75, 0.05);
     rightLeg.add(rShoe);
 
     group.add(leftArm, rightArm, leftLeg, rightLeg);

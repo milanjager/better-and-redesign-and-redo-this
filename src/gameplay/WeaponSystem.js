@@ -227,7 +227,7 @@ export class WeaponSystem {
     this.audio.playGunshot(w.id);
     this.engine.addShake(w.id === 'shotgun' ? 0.58 : w.id === 'smg' ? 0.14 : 0.24);
     this.muzzleLight.position.copy(muzzlePos);
-    this.muzzleLight.intensity = 78;
+    this.muzzleLight.intensity = 22;
     this._muzzleTimer = 0.055;
     this.particles.emitSparks(muzzlePos, w.id === 'shotgun' ? 10 : 5, 0xffd166);
 
