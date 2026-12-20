@@ -40,6 +40,18 @@
       "created_at": "2026-12-20T23:20:05.397Z",
       "sender": "macOS",
       "is_cancelled": false
+    },
+    {
+      "id": "0c0c8d8a-b0a4-416e-9e11-b07ae9c6242c",
+      "role": "user",
+      "content": "Check again my task its in name of this thread",
+      "status": "pending",
+      "model": "gemini-helium-xhigh",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-20T23:20:27.899Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
