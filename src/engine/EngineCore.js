@@ -6,22 +6,21 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 /**
- * Custom GTA VI / Leonida-Prague Cinematic Post-Process Shader:
- * - Split-tone filmic color grade (warm golden highlights, rich teal-indigo shadows)
- * - Radial micro-chromatic aberration on high-speed / nitro / impact shake
- * - Subtle edge speed-lines when boosting / above ~170 km/h
- * - Film grain texture + soft vignette + damage pulse + rain cool mood tint
- * - Desaturate & contrast shift for WASTED / BUSTED / Bullet-Time Weapon Wheel
+ * Clean GTA V / VI Filmic Color Grading Shader:
+ * - Crisp deep blacks & punchy daylight contrast (NO shadow-washing noise or fog!)
+ * - Tasteful subtle saturation & warm-highlight / cool-shadow balance
+ * - Delicate edge chromatic aberration only on impacts/boost
+ * - Clean subtle optical vignette + damage pulse + wasted desaturation
  */
 const CinematicPostShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uTime: { value: 0 },
-    uVignette: { value: 0.30 },
-    uChromatic: { value: 0.0005 },
+    uVignette: { value: 0.22 },
+    uChromatic: { value: 0.0 },
     uDamageFlash: { value: 0.0 },
     uDesaturate: { value: 0.0 },
-    uSpeedLines: { value: 0.0 },
+    uContrast: { value: 1.07 },
+    uSaturation: { value: 1.12 },
     uRainTint: { value: 0.0 },
     uBulletTime: { value: 0.0 },
   },
@@ -34,70 +33,59 @@ const CinematicPostShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uTime;
     uniform float uVignette;
     uniform float uChromatic;
     uniform float uDamageFlash;
     uniform float uDesaturate;
-    uniform float uSpeedLines;
+    uniform float uContrast;
+    uniform float uSaturation;
     uniform float uRainTint;
     uniform float uBulletTime;
     varying vec2 vUv;
 
-    float hash(vec2 p) {
-      return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
-    }
-
     void main() {
       vec2 centered = vUv - 0.5;
       float dist = length(centered);
-      vec2 offset = centered * dist * uChromatic * 14.0;
+      vec2 offset = centered * dist * uChromatic * 8.0;
 
-      float r = texture2D(tDiffuse, vUv + offset).r;
-      float g = texture2D(tDiffuse, vUv).g;
-      float b = texture2D(tDiffuse, vUv - offset).b;
-      vec3 col = vec3(r, g, b);
+      vec3 col;
+      if (uChromatic > 0.0002) {
+        col.r = texture2D(tDiffuse, vUv + offset).r;
+        col.g = texture2D(tDiffuse, vUv).g;
+        col.b = texture2D(tDiffuse, vUv - offset).b;
+      } else {
+        col = texture2D(tDiffuse, vUv).rgb;
+      }
 
-      // Filmic split-tone (warm sunset highlights, cool cinema shadows)
-      float luma = dot(col, vec3(0.299, 0.587, 0.114));
-      vec3 warm = vec3(0.024, 0.008, -0.016) * smoothstep(0.42, 1.0, luma);
-      vec3 cool = vec3(-0.012, 0.003, 0.022) * (1.0 - smoothstep(0.0, 0.42, luma));
-      col += warm + cool;
+      // Subtle cinematic S-curve contrast in linear space (preserves crisp deep blacks!)
+      col = max(col, vec3(0.0));
+      col = pow(col, vec3(uContrast));
 
-      // Subtle rain atmospheric cyan-slate grade
+      // Filmic vibrance / saturation (GTA V/VI sunlit clarity)
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, uSaturation);
+
+      // Gentle rain slate grade
       if (uRainTint > 0.01) {
-        col = mix(col, col * vec3(0.86, 0.94, 1.06), uRainTint * 0.45);
+        col = mix(col, col * vec3(0.84, 0.93, 1.05), uRainTint * 0.42);
       }
 
-      // Subtle bullet-time amber-blue contrast tint (Weapon Wheel)
+      // Weapon wheel bullet-time focus tint
       if (uBulletTime > 0.01) {
-        col = mix(col, vec3(luma) * vec3(0.88, 0.96, 1.12), uBulletTime * 0.42);
+        col = mix(col, vec3(luma) * vec3(0.85, 0.95, 1.12), uBulletTime * 0.38);
       }
 
-      // Desaturation (Wasted / Busted)
+      // Wasted / Busted desaturation
       col = mix(col, vec3(luma), uDesaturate);
 
-      // High-speed / Nitro radial streaks along outer viewport ring
-      if (uSpeedLines > 0.02) {
-        float ang = atan(centered.y, centered.x);
-        float streak = sin(ang * 42.0 + floor(uTime * 28.0) * 1.7);
-        streak = smoothstep(0.76, 1.0, streak);
-        float edgeMask = smoothstep(0.32, 0.72, dist);
-        col += vec3(0.72, 0.94, 1.0) * streak * edgeMask * uSpeedLines * 0.22;
-      }
-
-      // Soft optical vignette
-      float vig = smoothstep(1.0, 0.24, dist * (1.0 + uVignette));
+      // Soft natural lens vignette (never crushes corners black)
+      float vig = smoothstep(0.95, 0.32, dist * (1.0 + uVignette * 0.6));
       col *= mix(1.0 - uVignette, 1.0, vig);
 
-      // Subtle organic 35mm film grain
-      float grain = (hash(vUv * 820.0 + fract(uTime) * 113.0) - 0.5) * 0.018;
-      col += grain;
-
-      // Red edge damage vignette
+      // Red edge damage pulse
       if (uDamageFlash > 0.01) {
-        float edge = smoothstep(0.20, 0.70, dist);
-        col = mix(col, vec3(0.92, 0.07, 0.14), edge * uDamageFlash * 0.78);
+        float edge = smoothstep(0.22, 0.72, dist);
+        col = mix(col, vec3(0.82, 0.05, 0.08), edge * uDamageFlash * 0.72);
       }
 
       gl_FragColor = vec4(max(col, 0.0), 1.0);
@@ -105,11 +93,6 @@ const CinematicPostShader = {
   `,
 };
 
-/**
- * EngineCore — Upgraded WebGL2 PBR Rendering Pipeline.
- * ACES Filmic Tone Mapping, PMREM Sky IBL, UnrealBloomPass, Cinematic Post-Process,
- * Camera Banking/Roll, Bullet-Time Time Dilation, Damage Flash & Quality Tiers.
- */
 export class EngineCore {
   constructor(canvas) {
     this.canvas = canvas;
@@ -117,37 +100,37 @@ export class EngineCore {
     this.quality = this.isMobile ? 'high' : 'ultra';
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.25, 2400);
+    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.3, 2500);
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: !this.isMobile,
+      antialias: true,
       powerPreference: 'high-performance',
       stencil: false,
     });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    // PMREM Sky Environment IBL for crisp reflections on cars, glass & wet asphalt
+    // PMREM Sky Environment IBL for crisp photorealistic sky & cloud reflections on glass & cars!
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.pmrem.compileEquirectangularShader();
     this._envRT = null;
 
-    // Post-processing composer
+    // Post-processing composer (high bloom threshold keeps image razor-sharp!)
     this.composer = new EffectComposer(this.renderer);
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
 
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.52,
-      0.45,
-      0.82
+      0.22,
+      0.34,
+      0.95
     );
     this.composer.addPass(this.bloomPass);
 
@@ -157,7 +140,6 @@ export class EngineCore {
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
 
-    // Simulation & effect state
     this.timeScale = 1.0;
     this.targetTimeScale = 1.0;
     this.elapsed = 0;
@@ -167,7 +149,6 @@ export class EngineCore {
     this._shake = 0;
     this._damageFlash = 0;
     this._nitroChroma = 0;
-    this._speedLines = 0;
     this._camRoll = 0;
     this._targetCamRoll = 0;
     this._rainTint = 0;
@@ -183,13 +164,15 @@ export class EngineCore {
       const envScene = new THREE.Scene();
       const skyClone = skyMesh.clone();
       skyClone.material = skyMesh.material.clone();
-      for (const k of Object.keys(skyMesh.material.uniforms)) {
-        const src = skyMesh.material.uniforms[k].value;
-        skyClone.material.uniforms[k].value = src && src.clone ? src.clone() : src;
+      if (skyMesh.material.uniforms) {
+        for (const k of Object.keys(skyMesh.material.uniforms)) {
+          const src = skyMesh.material.uniforms[k].value;
+          skyClone.material.uniforms[k].value = src && src.clone ? src.clone() : src;
+        }
       }
       envScene.add(skyClone);
       if (this._envRT) this._envRT.dispose();
-      this._envRT = this.pmrem.fromScene(envScene, 0.04);
+      this._envRT = this.pmrem.fromScene(envScene, 0.03);
       this.scene.environment = this._envRT.texture;
       skyClone.material.dispose();
     } catch (e) {
@@ -218,30 +201,12 @@ export class EngineCore {
     this.onResize();
   }
 
-  addShake(amount) {
-    this._shake = Math.min(1.5, this._shake + amount);
-  }
-
-  triggerDamageFlash(amount = 0.85) {
-    this._damageFlash = Math.min(1.0, Math.max(this._damageFlash, amount));
-  }
-
-  setNitroEffect(level) {
-    this._nitroChroma = level;
-    this._speedLines = THREE.MathUtils.clamp((level - 0.12) * 1.15, 0, 1);
-  }
-
-  setCameraRoll(angleRad) {
-    this._targetCamRoll = THREE.MathUtils.clamp(angleRad, -0.075, 0.075);
-  }
-
-  setRainTint(val) {
-    this._rainTint = val;
-  }
-
-  setDesaturate(amount) {
-    this.postPass.uniforms.uDesaturate.value = amount;
-  }
+  addShake(amount) { this._shake = Math.min(1.4, this._shake + amount); }
+  triggerDamageFlash(amount = 0.8) { this._damageFlash = Math.min(1.0, Math.max(this._damageFlash, amount)); }
+  setNitroEffect(level) { this._nitroChroma = level; }
+  setCameraRoll(angleRad) { this._targetCamRoll = THREE.MathUtils.clamp(angleRad, -0.055, 0.055); }
+  setRainTint(val) { this._rainTint = val; }
+  setDesaturate(amount) { this.postPass.uniforms.uDesaturate.value = amount; }
 
   onResize() {
     const w = window.innerWidth;
@@ -256,16 +221,14 @@ export class EngineCore {
   stepEffects(realDt) {
     this.elapsed += realDt;
     this.timeScale += (this.targetTimeScale - this.timeScale) * Math.min(1, realDt * 12);
-    this._shake = Math.max(0, this._shake - realDt * 2.8);
-    this._damageFlash = Math.max(0, this._damageFlash - realDt * 1.9);
+    this._shake = Math.max(0, this._shake - realDt * 3.0);
+    this._damageFlash = Math.max(0, this._damageFlash - realDt * 2.0);
     this._bulletTime += ((this.targetTimeScale < 0.8 ? 1 : 0) - this._bulletTime) * Math.min(1, realDt * 10);
-    this._camRoll += (this._targetCamRoll - this._camRoll) * Math.min(1, realDt * 7);
+    this._camRoll += (this._targetCamRoll - this._camRoll) * Math.min(1, realDt * 8);
 
     const u = this.postPass.uniforms;
-    u.uTime.value = this.elapsed;
     u.uDamageFlash.value = this._damageFlash;
-    u.uChromatic.value = 0.00045 + this._nitroChroma * 0.0022 + this._shake * 0.0018;
-    u.uSpeedLines.value += (this._speedLines - u.uSpeedLines.value) * Math.min(1, realDt * 8);
+    u.uChromatic.value = this._nitroChroma * 0.0012 + this._shake * 0.0014;
     u.uRainTint.value += (this._rainTint - u.uRainTint.value) * Math.min(1, realDt * 4);
     u.uBulletTime.value = this._bulletTime;
 
@@ -279,11 +242,9 @@ export class EngineCore {
   }
 
   applyCameraShake() {
-    if (Math.abs(this._camRoll) > 0.0005) {
-      this.camera.rotateZ(this._camRoll);
-    }
+    if (Math.abs(this._camRoll) > 0.0004) this.camera.rotateZ(this._camRoll);
     if (this._shake > 0.005) {
-      const s = this._shake * 0.2;
+      const s = this._shake * 0.16;
       this.camera.position.x += (Math.random() - 0.5) * s;
       this.camera.position.y += (Math.random() - 0.5) * s;
       this.camera.position.z += (Math.random() - 0.5) * s;
@@ -291,10 +252,7 @@ export class EngineCore {
   }
 
   render() {
-    if (this._useComposer) {
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, this.camera);
-    }
+    if (this._useComposer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 }
