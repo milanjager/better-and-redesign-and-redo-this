@@ -4,18 +4,23 @@ import {
   RIVERS,
   BRIDGES,
   ROADS,
-  LANDMARKS,
+  INTERSECTIONS,
   STUNT_RAMPS,
   isInWater,
 } from './WorldConfig.js';
 import { createWaterMaterial } from './WaterShader.js';
 
 /**
- * SoutokWorld — Builds the complete, dense 3D open world of Prague Confluence:
- * Radotín, Nádraží, Náměstí Osvoboditelů, Lakovna, Zbraně u Alberta, Sídliště,
- * Biotop Radotín, Les Klapice & Starý Lom, Marina Soutok, Zbraslav Castle & Boulevard,
- * Vltava & Berounka animated shader rivers, 3 bridges with smooth ramps, streetlamps,
- * glowing neon signs, trees/foliage, stunt ramps, and fast AABB collision registry.
+ * SoutokWorld — Rebuilt, architecturally rich open-world Prague Confluence:
+ *  - Per-face aspect-correct Czech baroque, panelák & curtain-wall glass towers
+ *  - Fitted pitched gable roofs, dormers, awnings, cafés, benches & bollards
+ *  - Elevated Radotín Railway Viaduct with animated Czech commuter EMU train!
+ *  - 3 unique iconic bridges with ZERO underwater road clipping & solid guard-rail collision
+ *  - Biotop Radotín sandy beach, lifeguard tower, diving board, loungers & reeds
+ *  - Marina Soutok boardwalk, café string lights, rotating harbor beacon & cruising riverboat
+ *  - Zámek Zbraslav baroque courtyard palace with twin wings, clock tower & copper cupola
+ *  - Les Klapice mixed pine + broadleaf forest, quarry cliffs, campfire & hunting tower
+ *  - Distant Žižkov-inspired TV tower skyline & rolling hills
  */
 export class SoutokWorld {
   constructor(scene, textures, atmosphere) {
@@ -23,41 +28,44 @@ export class SoutokWorld {
     this.textures = textures;
     this.atmosphere = atmosphere;
 
-    this.colliders = []; // { minX, maxX, minZ, maxZ, maxY, label }
+    this.colliders = []; // { minX, maxX, minZ, maxZ, minY, maxY, solidForBullets, label }
     this.waterMats = [];
-    this.animatedProps = []; // fountain jets, spinning neon holo icons, moored boats
+    this.animatedProps = [];
     this.trees = [];
 
     this._buildTerrain();
     this._buildWater();
     this._buildRoadsAndBridges();
+    this._buildRailwayViaduct();
     this._buildLandmarks();
     this._buildCityBlocks();
+    this._buildStreetFurniture();
     this._buildForestAndFoliage();
     this._buildStreetLamps();
     this._buildStuntRamps();
     this._buildWorldPerimeter();
   }
 
-  addCollider(x, z, w, d, h = 20, label = '') {
+  addCollider(x, z, w, d, h = 20, label = '', minY = -2, solidForBullets = true) {
     this.colliders.push({
       minX: x - w * 0.5,
       maxX: x + w * 0.5,
       minZ: z - d * 0.5,
       maxZ: z + d * 0.5,
+      minY,
       maxY: h,
+      solidForBullets,
       label,
     });
   }
 
-  /** Fast circle vs AABB collision resolution in XZ plane */
   resolveCircleCollision(pos, radius) {
     let hit = false;
     let nx = 0;
     let nz = 0;
     for (let i = 0; i < this.colliders.length; i++) {
       const c = this.colliders[i];
-      if (pos.y > c.maxY) continue;
+      if (pos.y > c.maxY || pos.y + 1.5 < c.minY) continue;
       const closestX = Math.max(c.minX, Math.min(pos.x, c.maxX));
       const closestZ = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
       const dx = pos.x - closestX;
@@ -75,7 +83,6 @@ export class SoutokWorld {
         hit = true;
       }
     }
-    // World bounds clamp
     const lim = WORLD_BOUNDS - 8;
     if (pos.x < -lim) { pos.x = -lim; hit = true; nx = 1; }
     if (pos.x > lim) { pos.x = lim; hit = true; nx = -1; }
@@ -84,10 +91,75 @@ export class SoutokWorld {
     return { hit, nx, nz };
   }
 
+  /** Fast check if a point lies inside or close to any solid collider (used by Police AI whiskers) */
+  isBlocked(x, z, margin = 1.8) {
+    for (let i = 0; i < this.colliders.length; i++) {
+      const c = this.colliders[i];
+      if (c.minY > 2.5) continue;
+      if (x >= c.minX - margin && x <= c.maxX + margin && z >= c.minZ - margin && z <= c.maxZ + margin) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Slab-method raycast against solid world AABBs so bullets properly spark & stop on walls! */
+  raycastWorld(origin, dir, maxDist) {
+    let bestT = maxDist;
+    let hit = false;
+    for (let i = 0; i < this.colliders.length; i++) {
+      const c = this.colliders[i];
+      if (!c.solidForBullets) continue;
+      let tmin = 0;
+      let tmax = bestT;
+
+      if (Math.abs(dir.x) < 1e-6) {
+        if (origin.x < c.minX || origin.x > c.maxX) continue;
+      } else {
+        const inv = 1 / dir.x;
+        let t1 = (c.minX - origin.x) * inv;
+        let t2 = (c.maxX - origin.x) * inv;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        tmin = Math.max(tmin, t1);
+        tmax = Math.min(tmax, t2);
+        if (tmin > tmax) continue;
+      }
+
+      if (Math.abs(dir.y) < 1e-6) {
+        if (origin.y < c.minY || origin.y > c.maxY) continue;
+      } else {
+        const inv = 1 / dir.y;
+        let t1 = (c.minY - origin.y) * inv;
+        let t2 = (c.maxY - origin.y) * inv;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        tmin = Math.max(tmin, t1);
+        tmax = Math.min(tmax, t2);
+        if (tmin > tmax) continue;
+      }
+
+      if (Math.abs(dir.z) < 1e-6) {
+        if (origin.z < c.minZ || origin.z > c.maxZ) continue;
+      } else {
+        const inv = 1 / dir.z;
+        let t1 = (c.minZ - origin.z) * inv;
+        let t2 = (c.maxZ - origin.z) * inv;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        tmin = Math.max(tmin, t1);
+        tmax = Math.min(tmax, t2);
+        if (tmin > tmax) continue;
+      }
+
+      if (tmin > 0 && tmin < bestT) {
+        bestT = tmin;
+        hit = true;
+      }
+    }
+    return { hit, t: bestT, point: hit ? origin.clone().addScaledVector(dir, bestT) : null };
+  }
+
   _buildTerrain() {
-    // Subdivided ground plane carved cleanly along Vltava & Berounka riverbanks + Klapice hill
-    const size = 900;
-    const segs = 140;
+    const size = 940;
+    const segs = 148;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
     geo.rotateX(-Math.PI / 2);
 
@@ -97,23 +169,20 @@ export class SoutokWorld {
       const z = pos.getZ(i);
       let y = 0;
 
-      // Carve Vltava river channel
       const dv = Math.abs(x - 95);
       if (dv < 36) {
         const t = Math.max(0, 1 - dv / 36);
-        y = Math.min(y, -3.4 * (t * t));
+        y = Math.min(y, -3.6 * (t * t));
       }
 
-      // Carve Berounka river channel (west of Vltava)
       if (x < 100) {
         const db = Math.abs(z - 95);
         if (db < 30) {
           const t = Math.max(0, 1 - db / 30);
-          y = Math.min(y, -3.2 * (t * t));
+          y = Math.min(y, -3.3 * (t * t));
         }
       }
 
-      // Carve Biotop Radotín basin
       const bx = (x - RIVERS.biotop.x) / (RIVERS.biotop.radiusX + 4);
       const bz = (z - RIVERS.biotop.z) / (RIVERS.biotop.radiusZ + 4);
       const bd = Math.sqrt(bx * bx + bz * bz);
@@ -121,7 +190,6 @@ export class SoutokWorld {
         y = Math.min(y, -2.5 * (1 - bd * bd));
       }
 
-      // Gentle Klapice forested hill in far SW
       if (x < -160 && z > 155 && y >= 0) {
         const dx = Math.min(1, (-160 - x) / 140);
         const dz = Math.min(1, (z - 155) / 140);
@@ -132,79 +200,101 @@ export class SoutokWorld {
     }
     geo.computeVertexNormals();
 
-    const terrainMat = this.textures.createTerrainMaterial(54, 54);
-    const terrain = new THREE.Mesh(geo, terrainMat);
+    const terrain = new THREE.Mesh(geo, this.textures.createTerrainMaterial(56, 56));
     terrain.receiveShadow = true;
     this.scene.add(terrain);
 
-    // Concrete stone river embankment walls along Vltava & Berounka (iconic Prague nábřeží!)
-    const wallMat = this.textures.createConcreteMaterial(16, 1);
+    // Prague stone embankment walls (náplavka) flush with ground y=0.05 (never poking above roads!)
+    const wallMat = this.textures.createConcreteMaterial(18, 1);
+    const copeMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, roughness: 0.72 });
     const makeBank = (x, z, w, d) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 2.2, d), wallMat);
-      m.position.set(x, -0.85, z);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 2.3, d), wallMat);
+      m.position.set(x, -1.08, z);
       m.receiveShadow = true;
       this.scene.add(m);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.16, d + 0.35), copeMat);
+      cap.position.set(x, 0.04, z);
+      cap.receiveShadow = true;
+      this.scene.add(cap);
     };
-    makeBank(61.5, -165, 3, 460); // West Vltava north of Berounka
-    makeBank(61.5, 265, 3, 285);  // West Vltava south of Berounka
-    makeBank(128.5, 0, 3, 820);   // East Vltava (Zbraslav embankment)
-    makeBank(-160, 67.5, 445, 3); // North Berounka bank
-    makeBank(-160, 122.5, 445, 3);// South Berounka bank
+    makeBank(61.5, -172, 3, 476);
+    makeBank(61.5, 268, 3, 290);
+    makeBank(128.5, 0, 3, 840);
+    makeBank(-160, 67.5, 445, 3);
+    makeBank(-160, 122.5, 445, 3);
 
-    // Urban concrete district pads (Radotín & Zbraslav sidewalks)
-    const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x5c606b, roughness: 0.88, metalness: 0.04 });
-    const addPad = (x, z, w, d, y = 0.04) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), sidewalkMat);
-      m.position.set(x, y, z);
+    // Urban concrete sidewalk pads (Radotín & Zbraslav)
+    const padMat = new THREE.MeshStandardMaterial({ color: 0x555a66, roughness: 0.88, metalness: 0.04 });
+    const addPad = (x, z, w, d) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), padMat);
+      m.position.set(x, 0.04, z);
       m.receiveShadow = true;
       this.scene.add(m);
     };
-    addPad(-135, -110, 355, 315); // Radotín urban pad
-    addPad(235, 10, 185, 560);    // Zbraslav urban pad
+    addPad(-135, -120, 365, 330);
+    addPad(236, 10, 186, 565);
+
+    // Vltava riverside cobblestone promenade strip along Marina & Zbraslav
+    const promMat = this.textures.createCobbleMaterial(3, 40);
+    const eastProm = new THREE.Mesh(new THREE.PlaneGeometry(14, 560), promMat);
+    eastProm.rotation.x = -Math.PI / 2;
+    eastProm.position.set(137, 0.09, 10);
+    eastProm.receiveShadow = true;
+    this.scene.add(eastProm);
+
+    const westProm = new THREE.Mesh(new THREE.PlaneGeometry(12, 300), this.textures.createCobbleMaterial(3, 22));
+    westProm.rotation.x = -Math.PI / 2;
+    westProm.position.set(54, 0.09, -110);
+    westProm.receiveShadow = true;
+    this.scene.add(westProm);
   }
 
   _buildWater() {
-    // Main Vltava + Berounka unified river water plane
-    const riverMat = createWaterMaterial({ isBiotop: false });
-    this.waterMats.push(riverMat);
-    this.atmosphere.registerWaterMaterial(riverMat);
+    // Vltava flowing South->North (or North->South gently)
+    const vltavaMat = createWaterMaterial({ isBiotop: false, flowDir: [0, -1] });
+    this.waterMats.push(vltavaMat);
+    this.atmosphere.registerWaterMaterial(vltavaMat);
 
-    const vltavaGeo = new THREE.PlaneGeometry(76, 900, 24, 96);
+    const vltavaGeo = new THREE.PlaneGeometry(74, 920, 26, 100);
     vltavaGeo.rotateX(-Math.PI / 2);
-    const vltava = new THREE.Mesh(vltavaGeo, riverMat);
+    const vltava = new THREE.Mesh(vltavaGeo, vltavaMat);
     vltava.position.set(95, RIVERS.waterY, 0);
     this.scene.add(vltava);
 
-    const berounkaGeo = new THREE.PlaneGeometry(520, 64, 64, 18);
+    // Berounka flowing West->East into the Vltava confluence
+    const berounkaMat = createWaterMaterial({ isBiotop: false, flowDir: [1, 0] });
+    this.waterMats.push(berounkaMat);
+    this.atmosphere.registerWaterMaterial(berounkaMat);
+
+    const berounkaGeo = new THREE.PlaneGeometry(520, 62, 64, 18);
     berounkaGeo.rotateX(-Math.PI / 2);
-    const berounka = new THREE.Mesh(berounkaGeo, riverMat);
-    berounka.position.set(-165, RIVERS.waterY + 0.02, 95);
+    const berounka = new THREE.Mesh(berounkaGeo, berounkaMat);
+    berounka.position.set(-165, RIVERS.waterY + 0.015, 95);
     this.scene.add(berounka);
 
-    // Turquoise Biotop Radotín Lagoon!
-    const biotopMat = createWaterMaterial({ isBiotop: true });
+    // Biotop Radotín turquoise caustics lagoon
+    const biotopMat = createWaterMaterial({ isBiotop: true, flowDir: [0.3, 0.2] });
     this.waterMats.push(biotopMat);
     this.atmosphere.registerWaterMaterial(biotopMat);
-    const bGeo = new THREE.CircleGeometry(1, 40);
+    const bGeo = new THREE.CircleGeometry(1, 44);
     bGeo.rotateX(-Math.PI / 2);
     const biotopMesh = new THREE.Mesh(bGeo, biotopMat);
     biotopMesh.scale.set(RIVERS.biotop.radiusX, 1, RIVERS.biotop.radiusZ);
-    biotopMesh.position.set(RIVERS.biotop.x, RIVERS.waterY + 0.25, RIVERS.biotop.z);
+    biotopMesh.position.set(RIVERS.biotop.x, RIVERS.waterY + 0.28, RIVERS.biotop.z);
     this.scene.add(biotopMesh);
   }
 
   _buildRoadsAndBridges() {
+    // 1. Split road segments (ZERO underwater planes!)
     for (const r of ROADS) {
       const dx = r.x2 - r.x1;
       const dz = r.z2 - r.z1;
       const len = Math.hypot(dx, dz);
       const isHoriz = Math.abs(dx) > Math.abs(dz);
       const repY = Math.max(1, Math.round(len / 18));
-      const mat = this.textures.createRoadMaterial({
-        laneType: r.type,
-        repeatX: 1,
-        repeatY: repY,
-      });
+      const mat = this.textures.createRoadMaterial({ laneType: r.type, repeatX: 1, repeatY: repY });
+      this.atmosphere.registerRoadMaterial(mat);
+
       const geo = new THREE.PlaneGeometry(r.width, len);
       geo.rotateX(-Math.PI / 2);
       if (isHoriz) geo.rotateY(Math.PI / 2);
@@ -215,31 +305,46 @@ export class SoutokWorld {
       this.scene.add(mesh);
     }
 
-    // Build 3 dramatic bridges with smooth curved approach ramps, concrete piers, and glowing rails!
+    // 2. Clean zebra-crosswalk intersection pads (slight +0.015 lift = zero Z-fighting!)
+    const interMat = this.textures.createIntersectionMaterial();
+    this.atmosphere.registerRoadMaterial(interMat);
+    for (const inter of INTERSECTIONS) {
+      const geo = new THREE.PlaneGeometry(inter.size, inter.size);
+      geo.rotateX(-Math.PI / 2);
+      const m = new THREE.Mesh(geo, interMat);
+      m.position.set(inter.x, 0.128, inter.z);
+      m.receiveShadow = true;
+      this.scene.add(m);
+    }
+
+    // 3. Three iconic Prague Confluence bridges with solid guard-rail collision!
     const concreteMat = this.textures.createConcreteMaterial(6, 2);
-    const railNeonMat = new THREE.MeshStandardMaterial({
-      color: 0xffb347,
-      emissive: 0xff8c2b,
-      emissiveIntensity: 1.8,
-      roughness: 0.3,
+    const steelWhiteMat = new THREE.MeshStandardMaterial({ color: 0xe6edf6, metalness: 0.62, roughness: 0.25 });
+    const steelDarkMat = new THREE.MeshStandardMaterial({ color: 0x2c3645, metalness: 0.72, roughness: 0.36 });
+    const warmStripMat = new THREE.MeshStandardMaterial({
+      color: 0xffd08a,
+      emissive: 0xff9a3c,
+      emissiveIntensity: 2.0,
     });
-    const archMat = new THREE.MeshStandardMaterial({
-      color: 0xdce4f0,
-      metalness: 0.65,
-      roughness: 0.28,
+    const cyanStripMat = new THREE.MeshStandardMaterial({
+      color: 0x9ef9ff,
+      emissive: 0x2ee6d6,
+      emissiveIntensity: 2.0,
     });
+    this.atmosphere.registerStreetLamp({ material: warmStripMat });
+    this.atmosphere.registerStreetLamp({ material: cyanStripMat });
 
     for (const b of BRIDGES) {
       const spanLen = b.axis === 'x' ? b.xMax - b.xMin : b.zMax - b.zMin;
       const totalLen = spanLen + b.rampLen * 2;
-      const segs = 36;
+      const segs = 40;
       const roadMat = this.textures.createRoadMaterial({
         laneType: 'double',
         repeatX: 1,
         repeatY: Math.round(totalLen / 16),
       });
+      this.atmosphere.registerRoadMaterial(roadMat);
 
-      // Smooth elevated bridge deck ribbon matching getSurfaceHeight()
       const deckGeo = new THREE.PlaneGeometry(b.width, totalLen, 2, segs);
       deckGeo.rotateX(-Math.PI / 2);
       if (b.axis === 'x') deckGeo.rotateY(Math.PI / 2);
@@ -266,72 +371,226 @@ export class SoutokWorld {
       deckMesh.receiveShadow = true;
       this.scene.add(deckMesh);
 
-      // Underside concrete slab + support piers in water
+      // Underside box girder slab
       const slabGeo =
         b.axis === 'x'
-          ? new THREE.BoxGeometry(spanLen, 1.1, b.width + 1.4)
-          : new THREE.BoxGeometry(b.width + 1.4, 1.1, spanLen);
+          ? new THREE.BoxGeometry(spanLen + 4, 1.15, b.width + 2.4)
+          : new THREE.BoxGeometry(b.width + 2.4, 1.15, spanLen + 4);
       const slab = new THREE.Mesh(slabGeo, concreteMat);
-      slab.position.set(
-        b.axis === 'x' ? center : b.xCenter,
-        b.deckY - 0.5,
-        b.axis === 'x' ? b.zCenter : center
-      );
+      slab.position.set(b.axis === 'x' ? center : b.xCenter, b.deckY - 0.52, b.axis === 'x' ? b.zCenter : center);
       slab.castShadow = true;
       slab.receiveShadow = true;
       this.scene.add(slab);
 
-      // Guard rails + glowing LED edge strip
+      // Side pedestrian walkways, concrete barriers, LED edge strips & SOLID guard-rail colliders!
+      const stripMat = b.id === 'zbraslavsky' ? cyanStripMat : warmStripMat;
       for (const side of [-1, 1]) {
+        const railX = b.axis === 'x' ? center : b.xCenter + side * (b.width * 0.5 + 0.65);
+        const railZ = b.axis === 'x' ? b.zCenter + side * (b.width * 0.5 + 0.65) : center;
         const railGeo =
-          b.axis === 'x'
-            ? new THREE.BoxGeometry(spanLen, 1.0, 0.45)
-            : new THREE.BoxGeometry(0.45, 1.0, spanLen);
+          b.axis === 'x' ? new THREE.BoxGeometry(spanLen + 2, 1.05, 0.7) : new THREE.BoxGeometry(0.7, 1.05, spanLen + 2);
         const rail = new THREE.Mesh(railGeo, concreteMat);
-        rail.position.set(
-          b.axis === 'x' ? center : b.xCenter + side * (b.width * 0.5 + 0.3),
-          b.deckY + 0.5,
-          b.axis === 'x' ? b.zCenter + side * (b.width * 0.5 + 0.3) : center
-        );
+        rail.position.set(railX, b.deckY + 0.55, railZ);
         this.scene.add(rail);
 
+        // Collision wall along the bridge span so cars can't fall off sideways!
+        this.addCollider(
+          railX,
+          railZ,
+          b.axis === 'x' ? spanLen + 14 : 1.0,
+          b.axis === 'x' ? 1.0 : spanLen + 14,
+          b.deckY + 2.5,
+          `Zábradlí ${b.name}`,
+          b.deckY - 1,
+          false
+        );
+
         const stripGeo =
-          b.axis === 'x'
-            ? new THREE.BoxGeometry(spanLen, 0.14, 0.18)
-            : new THREE.BoxGeometry(0.18, 0.14, spanLen);
-        const strip = new THREE.Mesh(stripGeo, railNeonMat);
-        strip.position.copy(rail.position);
-        strip.position.y += 0.52;
+          b.axis === 'x' ? new THREE.BoxGeometry(spanLen, 0.16, 0.22) : new THREE.BoxGeometry(0.22, 0.16, spanLen);
+        const strip = new THREE.Mesh(stripGeo, stripMat);
+        strip.position.set(railX, b.deckY + 1.12, railZ);
         this.scene.add(strip);
       }
 
-      // Bridge concrete piers going down into riverbed
-      for (const frac of [-0.32, 0, 0.32]) {
-        const pier = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, b.deckY + 4, 10), concreteMat);
+      // River piers
+      for (const frac of [-0.34, 0, 0.34]) {
+        const pier = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.0, b.deckY + 4.2, 12), concreteMat);
         pier.position.set(
           b.axis === 'x' ? center + frac * spanLen : b.xCenter,
-          (b.deckY - 4) * 0.5,
+          (b.deckY - 4.2) * 0.5,
           b.axis === 'x' ? b.zCenter : center + frac * spanLen
         );
         pier.castShadow = true;
         this.scene.add(pier);
       }
 
-      // Signature glowing suspension arch on Lahovický most!
+      // Architectural identity per bridge!
       if (b.id === 'lahovicky') {
+        // Grand white tied-arch bridge with vertical hanger cables
         for (const side of [-1, 1]) {
-          const archGeo = new THREE.TorusGeometry(36, 0.65, 8, 28, Math.PI);
-          const arch = new THREE.Mesh(archGeo, archMat);
-          arch.position.set(center, b.deckY + 0.2, b.zCenter + side * (b.width * 0.52));
-          arch.scale.set(1.25, 0.52, 1);
+          const zOff = b.zCenter + side * (b.width * 0.54);
+          const archGeo = new THREE.TorusGeometry(40, 0.72, 10, 36, Math.PI);
+          const arch = new THREE.Mesh(archGeo, steelWhiteMat);
+          arch.position.set(center, b.deckY + 0.1, zOff);
+          arch.scale.set(1.16, 0.55, 1);
           arch.castShadow = true;
           this.scene.add(arch);
+
+          // Vertical suspender cables
+          for (let k = -7; k <= 7; k++) {
+            const frac = k / 8;
+            const cx = center + frac * 44;
+            const archH = Math.sqrt(Math.max(0, 1 - frac * frac)) * 22;
+            if (archH < 2) continue;
+            const cab = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, archH, 5), steelWhiteMat);
+            cab.position.set(cx, b.deckY + archH * 0.5, zOff);
+            this.scene.add(cab);
+          }
+        }
+        // Overhead tie beams connecting arches
+        for (const tx of [-18, 0, 18]) {
+          const beam = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.65, b.width + 1.8), steelWhiteMat);
+          const bh = Math.sqrt(Math.max(0, 1 - (tx / 46) ** 2)) * 21.5;
+          beam.position.set(center + tx, b.deckY + bh, b.zCenter);
+          this.scene.add(beam);
+        }
+      } else if (b.id === 'zbraslavsky') {
+        // Sleek modern twin-pylon cable-stayed bridge with fanned cables!
+        for (const pxOff of [-22, 22]) {
+          for (const side of [-1, 1]) {
+            const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.6, 22, 1.3), steelWhiteMat);
+            pylon.position.set(center + pxOff, b.deckY + 10.5, b.zCenter + side * (b.width * 0.56));
+            pylon.castShadow = true;
+            this.scene.add(pylon);
+
+            // Top glowing beacon cap
+            const cap = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.6, 1.5), cyanStripMat);
+            cap.position.set(center + pxOff, b.deckY + 21.8, b.zCenter + side * (b.width * 0.56));
+            this.scene.add(cap);
+
+            // Fanned stay cables
+            for (let k = -3; k <= 3; k++) {
+              if (k === 0) continue;
+              const start = new THREE.Vector3(center + pxOff, b.deckY + 19.5 - Math.abs(k) * 1.4, b.zCenter + side * (b.width * 0.56));
+              const end = new THREE.Vector3(center + pxOff + k * 7.5, b.deckY + 0.8, b.zCenter + side * (b.width * 0.56));
+              const cLen = start.distanceTo(end);
+              const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, cLen, 4), steelWhiteMat);
+              cable.position.copy(start).lerp(end, 0.5);
+              cable.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), end.clone().sub(start).normalize());
+              this.scene.add(cable);
+            }
+          }
+        }
+      } else if (b.id === 'berounka') {
+        // Classic riveted Prague dark-steel truss bridge!
+        for (const side of [-1, 1]) {
+          const xOff = b.xCenter + side * (b.width * 0.55);
+          const topChord = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.75, spanLen), steelDarkMat);
+          topChord.position.set(xOff, b.deckY + 7.2, center);
+          this.scene.add(topChord);
+
+          for (let z = b.zMin + 4; z <= b.zMax - 4; z += 10) {
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.55, 7.2, 0.55), steelDarkMat);
+            post.position.set(xOff, b.deckY + 3.6, z);
+            this.scene.add(post);
+            const diag = new THREE.Mesh(new THREE.BoxGeometry(0.32, 9.5, 0.32), steelDarkMat);
+            diag.position.set(xOff, b.deckY + 3.6, z + 4.5);
+            diag.rotation.x = Math.PI * 0.25 * (Math.round(z) % 20 === 0 ? 1 : -1);
+            this.scene.add(diag);
+          }
+        }
+        // Overhead truss portals
+        for (let z = b.zMin + 8; z <= b.zMax - 8; z += 18) {
+          const cross = new THREE.Mesh(new THREE.BoxGeometry(b.width + 1.8, 0.6, 0.6), steelDarkMat);
+          cross.position.set(b.xCenter, b.deckY + 7.2, z);
+          this.scene.add(cross);
         }
       }
     }
   }
 
-  _addNeonSign(text, subtitle, x, y, z, rotY, primary = '#ff4fd8', secondary = '#38f6ff', w = 10, h = 3.1) {
+  _buildRailwayViaduct() {
+    // Elevated concrete railway viaduct along z=-262 with animated Czech commuter EMU train!
+    const zRail = -262;
+    const yDeck = 8.4;
+    const concreteMat = this.textures.createConcreteMaterial(12, 1);
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x384152, metalness: 0.7, roughness: 0.35 });
+
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(740, 1.3, 6.2), concreteMat);
+    deck.position.set(0, yDeck - 0.65, zRail);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    this.scene.add(deck);
+
+    // Parallel rails
+    for (const ro of [-1.2, 1.2]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(740, 0.16, 0.2), steelMat);
+      rail.position.set(0, yDeck + 0.08, zRail + ro);
+      this.scene.add(rail);
+    }
+
+    // Concrete piers (skipping over roads & river cleanly)
+    for (let x = -320; x <= 320; x += 48) {
+      if (Math.abs(x - 95) < 34) continue;
+      if (Math.abs(x + 240) < 12 || Math.abs(x + 120) < 12 || Math.abs(x - 12) < 12 || Math.abs(x - 175) < 12 || Math.abs(x - 285) < 12) continue;
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(2.2, yDeck, 4.6), concreteMat);
+      pier.position.set(x, yDeck * 0.5 - 0.6, zRail);
+      pier.castShadow = true;
+      this.scene.add(pier);
+      this.addCollider(x, zRail, 2.4, 4.8, yDeck, 'Pilíř viaduktu');
+    }
+
+    // Animated Czech RegioPanter / CityElefant 3-car EMU train!
+    const train = new THREE.Group();
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5fa, metalness: 0.35, roughness: 0.28 });
+    const blueMat = new THREE.MeshStandardMaterial({ color: 0x0b58b8, metalness: 0.4, roughness: 0.3 });
+    const winMat = new THREE.MeshBasicMaterial({ color: 0xffde8f });
+    const headMat = new THREE.MeshBasicMaterial({ color: 0xeef8ff });
+    const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2b48 });
+
+    for (let c = -1; c <= 1; c++) {
+      const car = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(16, 3.2, 3.1), whiteMat);
+      body.position.y = 2.0;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(16.05, 0.85, 3.15), blueMat);
+      stripe.position.y = 1.0;
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.45, 2.7), steelMat);
+      roof.position.y = 3.72;
+      car.add(body, stripe, roof);
+
+      // Glowing passenger windows both sides
+      for (const s of [-1, 1]) {
+        for (let wx = -6; wx <= 6; wx += 2.4) {
+          const w = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.1), winMat);
+          w.position.set(wx, 2.35, s * 1.56);
+          if (s < 0) w.rotation.y = Math.PI;
+          car.add(w);
+        }
+      }
+      if (c === 1) {
+        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.4, 2.2), headMat);
+        hl.position.set(8.05, 1.6, 0);
+        car.add(hl);
+      }
+      if (c === -1) {
+        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.3, 2.2), tailMat);
+        tl.position.set(-8.05, 1.6, 0);
+        car.add(tl);
+      }
+      car.position.x = c * 17.2;
+      train.add(car);
+    }
+    train.position.set(-160, yDeck, zRail);
+    this.scene.add(train);
+
+    this.animatedProps.push((t) => {
+      const span = 760;
+      const x = ((t * 28 + 180) % span) - span * 0.5;
+      train.position.x = x;
+    });
+  }
+
+  _addNeonSign(text, subtitle, x, y, z, rotY, primary = '#ff4b8b', secondary = '#2ee6d6', w = 11, h = 3.2) {
     const tex = this.textures.createNeonSignTexture(text, subtitle, primary, secondary);
     const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
@@ -341,48 +600,89 @@ export class SoutokWorld {
     return sign;
   }
 
+  /** Builds a properly fitted pitched gable roof matching rectangular w × d dimensions! */
+  _createGableRoof(w, d, roofH, mat) {
+    const ridgeAlongX = w >= d;
+    const span = ridgeAlongX ? d : w;
+    const length = ridgeAlongX ? w : d;
+
+    const shape = new THREE.Shape();
+    shape.moveTo(-span * 0.54, 0);
+    shape.lineTo(span * 0.54, 0);
+    shape.lineTo(0, roofH);
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: length + 0.8, bevelEnabled: false });
+    geo.translate(0, 0, -(length + 0.8) * 0.5);
+    if (ridgeAlongX) geo.rotateY(Math.PI / 2);
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
   _buildBuilding(x, z, w, h, d, opts = {}) {
     const style = opts.style || 'czech';
-    const mat = this.textures.createBuildingMaterial({
+    const mats = this.textures.createBuildingMaterialSet(w, h, d, {
       style,
       baseColor: opts.baseColor || '#d9bfa3',
-      accentColor: opts.accentColor || '#8d7b6b',
-      floors: Math.max(2, Math.round(h / 3.8)),
-      cols: Math.max(2, Math.round(Math.max(w, d) / 4.2)),
+      accentColor: opts.accentColor || '#7d6c5d',
     });
-    this.atmosphere.registerBuildingMaterial(mat);
+    // Register wall materials (skip roof concrete at idx 2,3)
+    for (const m of mats) {
+      if (m.userData?.isBuildingWindowMat) this.atmosphere.registerBuildingMaterial(m);
+    }
 
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats);
     mesh.position.set(x, h * 0.5, z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.scene.add(mesh);
 
-    // Roof (terracotta pitched roof for Czech historic buildings, parapet + AC units for modern/panelák)
     if (style === 'czech' && !opts.flatRoof) {
-      const roofMat = this.textures.createRoofMaterial(opts.roofColor || '#9e452e');
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.hypot(w, d) * 0.52, 3.8, 4), roofMat);
-      roof.position.set(x, h + 1.9, z);
-      roof.rotation.y = Math.PI / 4;
-      roof.castShadow = true;
+      const roofMat = this.textures.createRoofMaterial(opts.roofColor || '#9b422b');
+      const roof = this._createGableRoof(w, d, opts.roofH || 3.6, roofMat);
+      roof.position.set(x, h, z);
       this.scene.add(roof);
-    } else {
-      const cap = new THREE.Mesh(
-        new THREE.BoxGeometry(w + 0.5, 0.7, d + 0.5),
-        new THREE.MeshStandardMaterial({ color: 0x2c303a, roughness: 0.7, metalness: 0.25 })
+
+      // Cute brick chimney accent!
+      const chimney = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 2.2, 1.1),
+        new THREE.MeshStandardMaterial({ color: 0x7d3c2b, roughness: 0.9 })
       );
-      cap.position.set(x, h + 0.35, z);
+      chimney.position.set(x + w * 0.22, h + (opts.roofH || 3.6) * 0.65, z + d * 0.14);
+      this.scene.add(chimney);
+    } else {
+      // Parapet rim + HVAC rooftop boxes for modern / panelák buildings
+      const capMat = new THREE.MeshStandardMaterial({ color: 0x262b35, roughness: 0.68, metalness: 0.3 });
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.55, 0.72, d + 0.55), capMat);
+      cap.position.set(x, h + 0.36, z);
       this.scene.add(cap);
 
-      // Subtle glowing rooftop neon edge trim on tall modern buildings
-      if (h >= 18 && opts.neonTrim) {
+      const hvac = new THREE.Mesh(new THREE.BoxGeometry(Math.min(4, w * 0.25), 1.4, Math.min(3.5, d * 0.25)), capMat);
+      hvac.position.set(x - w * 0.18, h + 1.4, z + d * 0.15);
+      this.scene.add(hvac);
+
+      if (h >= 16 && opts.neonTrim) {
         const trim = new THREE.Mesh(
-          new THREE.BoxGeometry(w + 0.7, 0.24, d + 0.7),
+          new THREE.BoxGeometry(w + 0.75, 0.26, d + 0.75),
           new THREE.MeshBasicMaterial({ color: opts.neonTrim })
         );
-        trim.position.set(x, h + 0.72, z);
+        trim.position.set(x, h + 0.74, z);
         this.scene.add(trim);
       }
+    }
+
+    // Optional ground-floor storefront awning
+    if (opts.awning) {
+      const aw = new THREE.Mesh(
+        new THREE.BoxGeometry(w * 0.62, 0.18, 1.8),
+        new THREE.MeshStandardMaterial({ color: opts.awning, roughness: 0.6 })
+      );
+      aw.position.set(x, 3.6, z + d * 0.5 + 0.75);
+      aw.rotation.x = 0.22;
+      this.scene.add(aw);
     }
 
     this.addCollider(x, z, w, d, h + 4, opts.label || 'building');
@@ -390,223 +690,291 @@ export class SoutokWorld {
   }
 
   _buildLandmarks() {
-    // 1. NÁDRAŽÍ PRAHA-RADOTÍN (Central Station Hub)
-    const cobble = this.textures.createCobbleMaterial(10, 10);
-    const stationPlaza = new THREE.Mesh(new THREE.PlaneGeometry(54, 44), cobble);
-    stationPlaza.rotation.x = -Math.PI / 2;
-    stationPlaza.position.set(-158, 0.13, -135);
-    stationPlaza.receiveShadow = true;
-    this.scene.add(stationPlaza);
+    // 1. NÁDRAŽÍ PRAHA-RADOTÍN
+    const plaza = new THREE.Mesh(new THREE.PlaneGeometry(54, 44), this.textures.createCobbleMaterial(10, 8));
+    plaza.rotation.x = -Math.PI / 2;
+    plaza.position.set(-158, 0.13, -135);
+    plaza.receiveShadow = true;
+    this.scene.add(plaza);
 
     this._buildBuilding(-176, -135, 22, 11, 36, {
       style: 'czech',
-      baseColor: '#e0c69d',
-      accentColor: '#7a6957',
+      baseColor: '#e2c9a1',
+      accentColor: '#6f5f4f',
       roofColor: '#8d3b28',
+      roofH: 3.9,
       label: 'Nádraží Radotín',
     });
-    // Glowing station canopy & neon sign
     const canopy = new THREE.Mesh(
-      new THREE.BoxGeometry(8, 0.45, 28),
-      new THREE.MeshStandardMaterial({ color: 0x1c2536, metalness: 0.7, roughness: 0.25 })
+      new THREE.BoxGeometry(9, 0.45, 32),
+      new THREE.MeshStandardMaterial({ color: 0x1a2436, metalness: 0.72, roughness: 0.25 })
     );
     canopy.position.set(-161, 5.2, -135);
+    canopy.castShadow = true;
     this.scene.add(canopy);
-    this._addNeonSign('NÁDRAŽÍ RADOTÍN', 'PRAHA 16 • SOUTOK HUB', -156.9, 6.9, -135, Math.PI / 2, '#38f6ff', '#ff4fd8', 13, 3.6);
+    this._addNeonSign('NÁDRAŽÍ RADOTÍN', 'PRAHA 16 • SOUTOK HUB', -156.4, 7.2, -135, Math.PI / 2, '#2ee6d6', '#ff9e44', 13, 3.6);
 
-    // 2. NÁMĚSTÍ OSVOBODITELŮ (Historic Cobblestone Square + Animated Glowing Fountain)
-    const sq = new THREE.Mesh(new THREE.PlaneGeometry(46, 42), this.textures.createCobbleMaterial(10, 10));
+    // 2. NÁMĚSTÍ OSVOBODITELŮ + Animated Multi-Tier Fountain + Café Parasols
+    const sq = new THREE.Mesh(new THREE.PlaneGeometry(48, 44), this.textures.createCobbleMaterial(10, 10));
     sq.rotation.x = -Math.PI / 2;
     sq.position.set(-55, 0.14, -32);
     sq.receiveShadow = true;
     this.scene.add(sq);
 
-    const fountainBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(5.2, 5.8, 1.1, 20),
-      this.textures.createConcreteMaterial(3, 1)
-    );
-    fountainBase.position.set(-55, 0.55, -32);
-    this.scene.add(fountainBase);
-    this.addCollider(-55, -32, 10, 10, 3, 'Kašna');
+    const fBase = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.9, 1.15, 24), this.textures.createConcreteMaterial(3, 1));
+    fBase.position.set(-55, 0.58, -32);
+    fBase.castShadow = true;
+    this.scene.add(fBase);
+    this.addCollider(-55, -32, 10.4, 10.4, 3, 'Kašna');
 
-    const fountainWater = new THREE.Mesh(
-      new THREE.CylinderGeometry(4.6, 4.6, 0.3, 20),
-      new THREE.MeshBasicMaterial({ color: 0x35e6ff })
-    );
-    fountainWater.position.set(-55, 1.05, -32);
-    this.scene.add(fountainWater);
+    const fWater = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 0.3, 24), new THREE.MeshBasicMaterial({ color: 0x2ee6d6 }));
+    fWater.position.set(-55, 1.08, -32);
+    this.scene.add(fWater);
 
     const jet = new THREE.Mesh(
-      new THREE.ConeGeometry(0.9, 4.2, 10),
-      new THREE.MeshBasicMaterial({ color: 0x9ef6ff, transparent: true, opacity: 0.72 })
+      new THREE.ConeGeometry(0.95, 4.6, 12),
+      new THREE.MeshBasicMaterial({ color: 0xa4f8ff, transparent: true, opacity: 0.72 })
     );
-    jet.position.set(-55, 3.1, -32);
+    jet.position.set(-55, 3.3, -32);
     this.scene.add(jet);
     this.animatedProps.push((t) => {
       jet.scale.y = 0.88 + Math.sin(t * 5.2) * 0.16;
       jet.rotation.y = t * 1.4;
     });
 
-    // 3. LAKOVNA RADOTÍN (Drive-in Pay'n'Spray Garage — Clears Wanted Stars!)
+    // 3. LAKOVNA RADOTÍN (Clear, unobstructed drive-in Pay'n'Spray bay!)
     const garX = -182;
     const garZ = -35;
-    const garMat = new THREE.MeshStandardMaterial({ color: 0x2a2f3d, roughness: 0.55, metalness: 0.4 });
-    // Left, right, back walls & roof so player can drive right inside!
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(16, 0.9, 18), garMat);
-    roof.position.set(garX, 6.2, garZ);
-    this.scene.add(roof);
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(1.2, 6.2, 18), garMat);
-    backWall.position.set(garX - 7.5, 3.1, garZ);
+    const garMat = new THREE.MeshStandardMaterial({ color: 0x242a38, roughness: 0.5, metalness: 0.45 });
+    const gRoof = new THREE.Mesh(new THREE.BoxGeometry(17, 0.95, 18), garMat);
+    gRoof.position.set(garX, 6.4, garZ);
+    gRoof.castShadow = true;
+    this.scene.add(gRoof);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(1.2, 6.4, 18), garMat);
+    backWall.position.set(garX - 7.9, 3.2, garZ);
     this.scene.add(backWall);
-    this.addCollider(garX - 7.5, garZ, 1.6, 18, 7, 'Lakovna');
+    this.addCollider(garX - 7.9, garZ, 1.6, 18, 7, 'Lakovna');
     for (const s of [-1, 1]) {
-      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(16, 6.2, 1.2), garMat);
-      sideWall.position.set(garX, 3.1, garZ + s * 8.5);
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(17, 6.4, 1.2), garMat);
+      sideWall.position.set(garX, 3.2, garZ + s * 8.4);
       this.scene.add(sideWall);
-      this.addCollider(garX, garZ + s * 8.5, 16, 1.6, 7, 'Lakovna');
+      this.addCollider(garX, garZ + s * 8.4, 17, 1.6, 7, 'Lakovna');
     }
-    this._addNeonSign('LAKOVNA', 'PAY & SPRAY • SMAŽE ★', garX + 8.1, 7.6, garZ, Math.PI / 2, '#ff4fd8', '#38f6ff', 12, 3.3);
-    // Glowing floor pad inside garage
+    // Glowing neon entry arch + warm light inside spray booth
+    const archTrim = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.35, 17.6), new THREE.MeshBasicMaterial({ color: 0xff4b8b }));
+    archTrim.position.set(garX + 8.4, 6.0, garZ);
+    this.scene.add(archTrim);
+    const boothLight = new THREE.PointLight(0xff4b8b, 48, 22, 1.5);
+    boothLight.position.set(garX, 5.2, garZ);
+    this.scene.add(boothLight);
+    this._addNeonSign('LAKOVNA', 'PAY & SPRAY • SMAŽE ★', garX + 8.6, 7.8, garZ, Math.PI / 2, '#ff4b8b', '#2ee6d6', 12, 3.2);
     const sprayPad = new THREE.Mesh(
-      new THREE.RingGeometry(2.6, 3.4, 28),
-      new THREE.MeshBasicMaterial({ color: 0xff4fd8, side: THREE.DoubleSide })
+      new THREE.RingGeometry(2.6, 3.5, 32),
+      new THREE.MeshBasicMaterial({ color: 0xff4b8b, side: THREE.DoubleSide })
     );
     sprayPad.rotation.x = -Math.PI / 2;
-    sprayPad.position.set(garX + 1.5, 0.18, garZ);
+    sprayPad.position.set(garX + 1.2, 0.18, garZ);
     this.scene.add(sprayPad);
     this.animatedProps.push((t) => {
-      sprayPad.scale.setScalar(0.92 + Math.sin(t * 3.5) * 0.08);
+      sprayPad.scale.setScalar(0.92 + Math.sin(t * 3.8) * 0.08);
     });
 
-    // 4. ZBRANĚ U ALBERTA (Ammu-Nation Weapon Shop)
-    this._buildBuilding(-55, -230, 24, 9.5, 16, {
+    // 4. ZBRANĚ U ALBERTA
+    this._buildBuilding(-55, -230, 26, 9.8, 16, {
       style: 'glass',
-      baseColor: '#262d3c',
-      accentColor: '#1b1f29',
+      baseColor: '#242b3a',
+      accentColor: '#161b26',
       flatRoof: true,
-      neonTrim: 0xff4d6d,
+      neonTrim: 0xff4757,
       label: 'Zbraně u Alberta',
     });
-    this._addNeonSign('ZBRANĚ U ALBERTA', 'CZ-75 • SCORPION EVO • BROKOVNICE', -55, 8.2, -221.7, 0, '#ff4d6d', '#ffe066', 13, 3.4);
+    this._addNeonSign('ZBRANĚ U ALBERTA', 'CZ-75 • SCORPION • 12G', -55, 8.2, -221.6, 0, '#ff4757', '#ffd166', 13, 3.4);
     const shopPad = new THREE.Mesh(
       new THREE.RingGeometry(1.8, 2.5, 24),
-      new THREE.MeshBasicMaterial({ color: 0xff4d6d, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: 0xff4757, side: THREE.DoubleSide })
     );
     shopPad.rotation.x = -Math.PI / 2;
     shopPad.position.set(-55, 0.18, -215);
     this.scene.add(shopPad);
 
-    // 5. BIOTOP RADOTÍN (Turquoise Swimming Lagoon + Wooden Deck + Beach Parasols)
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8d6241, roughness: 0.8 });
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(28, 0.4, 9), woodMat);
-    deck.position.set(-55, 0.16, 174);
+    // 5. BIOTOP RADOTÍN (Beach sand, wooden pier deck, lifeguard tower, diving board & umbrellas!)
+    const sandRing = new THREE.Mesh(new THREE.CircleGeometry(1, 44), this.textures.createSandMaterial(6, 5));
+    sandRing.rotation.x = -Math.PI / 2;
+    sandRing.scale.set(RIVERS.biotop.radiusX + 8.5, RIVERS.biotop.radiusZ + 7.5, 1);
+    sandRing.position.set(RIVERS.biotop.x, 0.05, RIVERS.biotop.z);
+    sandRing.receiveShadow = true;
+    this.scene.add(sandRing);
+
+    const woodMat = this.textures.createWoodDeckMaterial(6, 2);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(30, 0.44, 14), woodMat);
+    deck.position.set(-55, 0.18, 179);
     deck.receiveShadow = true;
     this.scene.add(deck);
-    this._addNeonSign('BIOTOP RADOTÍN', 'BEACH CLUB & LAGOON', -55, 4.4, 169.5, 0, '#2bf0d0', '#ffae42', 10, 2.8);
+    this._addNeonSign('BIOTOP RADOTÍN', 'BEACH CLUB & LAGOON', -55, 4.5, 171.5, 0, '#2ee6d6', '#ff9e44', 11, 2.9);
 
-    // Colorful beach umbrellas
-    const umbColors = [0xff4fd8, 0x35e6ff, 0xffb347, 0x62f58d];
+    // White-red lifeguard tower
+    const towerBase = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.2, 2.6), new THREE.MeshStandardMaterial({ color: 0xe9eef4 }));
+    towerBase.position.set(-76, 1.8, 180);
+    towerBase.castShadow = true;
+    this.scene.add(towerBase);
+    const towerRoof = new THREE.Mesh(new THREE.ConeGeometry(2.4, 1.4, 4), new THREE.MeshStandardMaterial({ color: 0xe84152 }));
+    towerRoof.position.set(-76, 4.1, 180);
+    towerRoof.rotation.y = Math.PI / 4;
+    this.scene.add(towerRoof);
+    this.addCollider(-76, 180, 2.8, 2.8, 5, 'Věž plavčíka');
+
+    // Colorful beach umbrellas + loungers
+    const umbColors = [0xff4b8b, 0x2ee6d6, 0xff9e44, 0x7bed9f];
     for (let i = 0; i < 6; i++) {
-      const ux = -72 + i * 7;
-      const uz = 175 + (i % 2) * 2;
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3, 6), new THREE.MeshStandardMaterial({ color: 0xe6e6e6 }));
-      pole.position.set(ux, 1.5, uz);
+      const ux = -69 + i * 6.2;
+      const uz = 178 + (i % 2) * 3;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.1, 6), new THREE.MeshStandardMaterial({ color: 0xf1f1f1 }));
+      pole.position.set(ux, 1.55, uz);
       this.scene.add(pole);
-      const top = new THREE.Mesh(
-        new THREE.ConeGeometry(2.1, 0.9, 8),
-        new THREE.MeshStandardMaterial({ color: umbColors[i % umbColors.length], roughness: 0.6 })
-      );
-      top.position.set(ux, 3.1, uz);
+      const top = new THREE.Mesh(new THREE.ConeGeometry(2.15, 0.9, 8), new THREE.MeshStandardMaterial({ color: umbColors[i % umbColors.length], roughness: 0.6 }));
+      top.position.set(ux, 3.15, uz);
       top.castShadow = true;
       this.scene.add(top);
     }
 
-    // 6. MARINA SOUTOK (Renda's Waterfront Piers & Moored Boats on Vltava!)
-    const pierMain = new THREE.Mesh(new THREE.BoxGeometry(22, 0.5, 7), woodMat);
-    pierMain.position.set(136, 0.2, 60);
+    // 6. MARINA SOUTOK (Renda's Docks, Lighthouse Beacon, Café Pavilion & Cruising Riverboat!)
+    const pierMain = new THREE.Mesh(new THREE.BoxGeometry(26, 0.5, 9), woodMat);
+    pierMain.position.set(134, 0.18, 60);
+    pierMain.receiveShadow = true;
     this.scene.add(pierMain);
-    this._addNeonSign('MARINA SOUTOK', 'RENDŮV PŘÍSTAV • VLTAVA', 148, 5.8, 53, -Math.PI / 2, '#ff70c8', '#38f6ff', 10, 2.8);
+    const pierWalk = new THREE.Mesh(new THREE.BoxGeometry(6, 0.48, 38), woodMat);
+    pierWalk.position.set(126, 0.15, 60);
+    pierWalk.receiveShadow = true;
+    this.scene.add(pierWalk);
+    this._addNeonSign('MARINA SOUTOK', 'RENDŮV PŘÍSTAV • VLTAVA', 148, 5.9, 52, -Math.PI / 2, '#ff6ba3', '#2ee6d6', 11, 2.9);
 
-    // Stylish moored speedboats bobbing gently on Vltava!
-    const boatColors = [0xf4f7fb, 0xff3b6b, 0x26c6da];
+    // Harbor beacon tower with rotating amber light!
+    const lh = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.7, 11, 12), new THREE.MeshStandardMaterial({ color: 0xf0f4f8 }));
+    lh.position.set(126, 5.5, 42);
+    lh.castShadow = true;
+    this.scene.add(lh);
+    const lhCap = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.2, 1.8, 12), new THREE.MeshBasicMaterial({ color: 0xffb84d }));
+    lhCap.position.set(126, 11.4, 42);
+    this.scene.add(lhCap);
+    const lhLight = new THREE.PointLight(0xffb84d, 40, 42, 1.4);
+    lhLight.position.set(126, 11.4, 42);
+    this.scene.add(lhLight);
+    this.addCollider(126, 42, 3.2, 3.2, 12, 'Maják');
+
+    // Moored yachts bobbing softly
+    const boatColors = [0xf4f7fb, 0xff4b8b, 0x2ee6d6];
     for (let i = 0; i < 3; i++) {
       const boat = new THREE.Group();
-      const hull = new THREE.Mesh(
-        new THREE.BoxGeometry(2.6, 0.9, 6.8),
-        new THREE.MeshStandardMaterial({ color: boatColors[i], roughness: 0.25, metalness: 0.35 })
-      );
-      const cabin = new THREE.Mesh(
-        new THREE.BoxGeometry(2.0, 0.85, 2.6),
-        new THREE.MeshStandardMaterial({ color: 0x172030, roughness: 0.15, metalness: 0.8 })
-      );
-      cabin.position.set(0, 0.75, -0.4);
-      boat.add(hull, cabin);
-      boat.position.set(121, RIVERS.waterY + 0.25, 48 + i * 14);
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 7.0), new THREE.MeshStandardMaterial({ color: boatColors[i], roughness: 0.22, metalness: 0.35 }));
+      const deckTop = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.22, 5.8), woodMat);
+      deckTop.position.set(0, 0.5, 0);
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.9, 2.7), new THREE.MeshStandardMaterial({ color: 0x162032, roughness: 0.14, metalness: 0.8 }));
+      cabin.position.set(0, 0.95, -0.5);
+      boat.add(hull, deckTop, cabin);
+      boat.position.set(119.5, RIVERS.waterY + 0.28, 46 + i * 14);
       this.scene.add(boat);
       const phase = i * 1.9;
       this.animatedProps.push((t) => {
-        boat.position.y = RIVERS.waterY + 0.28 + Math.sin(t * 2.1 + phase) * 0.14;
-        boat.rotation.z = Math.sin(t * 1.6 + phase) * 0.045;
+        boat.position.y = RIVERS.waterY + 0.3 + Math.sin(t * 2.1 + phase) * 0.14;
+        boat.rotation.z = Math.sin(t * 1.6 + phase) * 0.04;
       });
     }
 
-    // 7. ZÁMEK ZBRASLAV (Historic Baroque Chateau Complex)
-    this._buildBuilding(235, 132, 42, 14, 24, {
+    // Animated cruising Vltava sightseeing riverboat gliding N-S!
+    const ferry = new THREE.Group();
+    const fHull = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.4, 16), new THREE.MeshStandardMaterial({ color: 0xf4f6fb, roughness: 0.28 }));
+    const fCabin = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.0, 10.5), new THREE.MeshStandardMaterial({ color: 0x1c2838, roughness: 0.2, metalness: 0.55 }));
+    fCabin.position.y = 1.6;
+    const fRoof = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.28, 11.2), new THREE.MeshStandardMaterial({ color: 0xffb347 }));
+    fRoof.position.y = 2.72;
+    const fGlow = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.65, 8.8), new THREE.MeshBasicMaterial({ color: 0xffe29c }));
+    fGlow.position.y = 1.75;
+    ferry.add(fHull, fCabin, fRoof, fGlow);
+    ferry.position.set(82, RIVERS.waterY + 0.45, -140);
+    this.scene.add(ferry);
+    this.animatedProps.push((t) => {
+      ferry.position.z = Math.sin(t * 0.065) * 210;
+      ferry.rotation.y = Math.cos(t * 0.065) >= 0 ? 0 : Math.PI;
+      ferry.position.y = RIVERS.waterY + 0.42 + Math.sin(t * 2.4) * 0.1;
+    });
+
+    // 7. ZÁMEK ZBRASLAV (Symmetrical baroque chateau + twin wings + manicured courtyard + copper dome!)
+    const chateauYard = new THREE.Mesh(new THREE.PlaneGeometry(58, 36), this.textures.createCobbleMaterial(10, 6));
+    chateauYard.rotation.x = -Math.PI / 2;
+    chateauYard.position.set(235, 0.12, 152);
+    chateauYard.receiveShadow = true;
+    this.scene.add(chateauYard);
+
+    this._buildBuilding(235, 128, 46, 13.5, 20, {
       style: 'czech',
       baseColor: '#f2dfb8',
       accentColor: '#c9a66b',
       roofColor: '#993d29',
+      roofH: 4.4,
       label: 'Zámek Zbraslav',
     });
-    // Baroque clock tower + golden spire
+    // Twin projecting baroque wings
+    for (const side of [-1, 1]) {
+      this._buildBuilding(235 + side * 18, 146, 12, 10.5, 18, {
+        style: 'czech',
+        baseColor: '#efdbaf',
+        accentColor: '#c9a66b',
+        roofColor: '#993d29',
+        roofH: 3.1,
+        label: 'Křídlo zámku',
+      });
+    }
     const tower = new THREE.Mesh(
-      new THREE.BoxGeometry(8, 26, 8),
-      this.textures.createBuildingMaterial({ style: 'czech', baseColor: '#f5e4c2', accentColor: '#c9a66b', floors: 6, cols: 2 })
+      new THREE.BoxGeometry(8.2, 26, 8.2),
+      this.textures.createBuildingMaterialSet(8.2, 26, 8.2, { style: 'czech', baseColor: '#f5e4c2', accentColor: '#c9a66b' })
     );
-    tower.position.set(235, 13, 132);
+    tower.position.set(235, 13, 128);
     tower.castShadow = true;
     this.scene.add(tower);
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(4.2, 16, 12),
-      new THREE.MeshStandardMaterial({ color: 0x2d6e5e, metalness: 0.55, roughness: 0.32 })
+      new THREE.SphereGeometry(4.4, 18, 14),
+      new THREE.MeshStandardMaterial({ color: 0x2c7866, metalness: 0.58, roughness: 0.28 })
     );
-    dome.position.set(235, 26.5, 132);
+    dome.position.set(235, 26.8, 128);
     this.scene.add(dome);
-    this._addNeonSign('ZBRASLAV', 'ZÁMEK & NÁMĚSTÍ', 235, 11, 144.4, 0, '#ffd166', '#ff6ec7', 10, 2.8);
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(0.45, 7, 8), new THREE.MeshStandardMaterial({ color: 0xffd166, metalness: 0.85, roughness: 0.2 }));
+    spire.position.set(235, 34, 128);
+    this.scene.add(spire);
+    this._addNeonSign('ZBRASLAV', 'ZÁMEK & NÁMĚSTÍ', 235, 11.2, 138.6, 0, '#ffd166', '#ff6ba3', 10, 2.8);
   }
 
   _buildCityBlocks() {
-    // Curated architectural blocks positioned cleanly away from roads, rivers & landmarks
-    const czechPalette = ['#e0c4a0', '#d6a48e', '#c9d6d0', '#e3d0a8', '#cfa8b8', '#d9c6b0'];
-    const panelPalette = ['#b8c0cc', '#cad2c5', '#d6ccc2', '#a8b5c8', '#cfc2b8'];
-    const neonColors = [0xff4fd8, 0x35e6ff, 0xffae42, 0x9b5cff];
+    const czechPalette = ['#e2c6a2', '#d7a58e', '#c9d6cf', '#e4d2a8', '#d1a8b6', '#dac7b0'];
+    const panelPalette = ['#b8c2cf', '#cad2c5', '#d6ccc2', '#a8b6c9', '#cfc2b8'];
+    const neonColors = [0xff4b8b, 0x2ee6d6, 0xff9e44, 0xa29bfe];
+    const awningColors = [0xc0392b, 0x16a085, 0x2980b9, 0xd35400];
 
     const blocks = [
-      // Sídliště Radotín (High-rise modernized Czech paneláky!)
-      { x: -285, z: -225, w: 32, h: 28, d: 18, style: 'panel', neon: 0 },
-      { x: -285, z: -135, w: 32, h: 32, d: 22, style: 'panel', neon: 1 },
+      // Sídliště Radotín (Modernized paneláky)
+      { x: -285, z: -220, w: 32, h: 28, d: 18, style: 'panel', neon: 0 },
+      { x: -285, z: -135, w: 32, h: 34, d: 22, style: 'panel', neon: 1 },
       { x: -285, z: -30, w: 34, h: 26, d: 20, style: 'panel', neon: 2 },
-      { x: -185, z: -235, w: 28, h: 24, d: 18, style: 'panel', neon: 3 },
+      { x: -185, z: -224, w: 28, h: 24, d: 18, style: 'panel', neon: 3 },
 
-      // Radotín Town Center (Czech colorful townhouses & modern offices)
-      { x: -185, z: -18, w: 22, h: 12, d: 16, style: 'czech' },
-      { x: -185, z: -110, w: 20, h: 14, d: 16, style: 'czech' },
-      { x: -55, z: -130, w: 26, h: 15, d: 20, style: 'czech' },
-      { x: -15, z: -130, w: 22, h: 19, d: 18, style: 'glass', neon: 1 },
-      { x: -90, z: -30, w: 18, h: 13, d: 18, style: 'czech' },
-      { x: -18, z: -30, w: 18, h: 16, d: 18, style: 'czech' },
-      { x: -88, z: -125, w: 18, h: 14, d: 18, style: 'czech' },
-      { x: -16, z: -230, w: 22, h: 18, d: 20, style: 'glass', neon: 0 },
-      { x: 40, z: -135, w: 18, h: 22, d: 24, style: 'glass', neon: 2 },
-      { x: 40, z: -20, w: 18, h: 15, d: 22, style: 'czech' },
+      // Radotín Town Center (Lakovna approach at z=-35 kept 100% open & wide!)
+      { x: -185, z: -2, w: 22, h: 12, d: 14, style: 'czech', awning: 0 },
+      { x: -185, z: -108, w: 20, h: 14, d: 16, style: 'czech', awning: 1 },
+      { x: -55, z: -130, w: 24, h: 15, d: 20, style: 'czech', awning: 2 },
+      { x: -15, z: -130, w: 20, h: 20, d: 18, style: 'glass', neon: 1 },
+      { x: -92, z: -30, w: 16, h: 13, d: 18, style: 'czech', awning: 3 },
+      { x: -18, z: -30, w: 16, h: 16, d: 18, style: 'czech', awning: 0 },
+      { x: -90, z: -125, w: 18, h: 14, d: 18, style: 'czech' },
+      { x: -16, z: -226, w: 22, h: 18, d: 18, style: 'glass', neon: 0 },
+      { x: 40, z: -135, w: 18, h: 23, d: 24, style: 'glass', neon: 2 },
+      { x: 40, z: -22, w: 18, h: 15, d: 22, style: 'czech', awning: 1 },
 
-      // Zbraslav Riverside Vice Towers & Modern Glass Skyline!
-      { x: 225, z: -220, w: 26, h: 36, d: 22, style: 'glass', neon: 0 },
-      { x: 225, z: -145, w: 28, h: 42, d: 24, style: 'glass', neon: 1 },
-      { x: 225, z: -25, w: 24, h: 30, d: 22, style: 'glass', neon: 2 },
-      { x: 225, z: 22, w: 22, h: 20, d: 18, style: 'czech' },
+      // Zbraslav Vice Skyline!
+      { x: 225, z: -216, w: 26, h: 38, d: 22, style: 'glass', neon: 0 },
+      { x: 225, z: -145, w: 28, h: 46, d: 24, style: 'glass', neon: 1 },
+      { x: 225, z: -25, w: 24, h: 32, d: 22, style: 'glass', neon: 2 },
+      { x: 225, z: 22, w: 22, h: 20, d: 18, style: 'czech', awning: 2 },
       { x: 225, z: 245, w: 28, h: 16, d: 20, style: 'czech' },
-      { x: 325, z: -155, w: 24, h: 26, d: 24, style: 'panel', neon: 3 },
+      { x: 325, z: -155, w: 24, h: 28, d: 24, style: 'panel', neon: 3 },
       { x: 325, z: -35, w: 24, h: 22, d: 22, style: 'czech' },
       { x: 325, z: 120, w: 24, h: 18, d: 22, style: 'czech' },
       { x: 325, z: 235, w: 26, h: 15, d: 20, style: 'czech' },
@@ -615,145 +983,227 @@ export class SoutokWorld {
     blocks.forEach((b, i) => {
       const baseColor =
         b.style === 'glass'
-          ? '#203247'
+          ? '#1e3248'
           : b.style === 'panel'
           ? panelPalette[i % panelPalette.length]
           : czechPalette[i % czechPalette.length];
       this._buildBuilding(b.x, b.z, b.w, b.h, b.d, {
         style: b.style,
         baseColor,
-        accentColor: b.style === 'glass' ? '#141e2b' : '#7b6c5e',
+        accentColor: b.style === 'glass' ? '#121c29' : '#7b6c5e',
         flatRoof: b.style !== 'czech',
         neonTrim: b.neon !== undefined ? neonColors[b.neon] : null,
+        awning: b.awning !== undefined ? awningColors[b.awning] : null,
       });
     });
 
-    // Iconic Vice-Prague Rooftop Billboard on Zbraslav Tower
-    this._addNeonSign('SOUTOK VI', 'PRAHA • RADOTÍN • ZBRASLAV', 210.8, 34, -145, -Math.PI / 2, '#ff4fd8', '#38f6ff', 18, 5.2);
+    this._addNeonSign('SOUTOK VI', 'PRAHA • RADOTÍN • ZBRASLAV', 210.6, 36, -145, -Math.PI / 2, '#ff4b8b', '#2ee6d6', 20, 5.6);
+  }
+
+  _buildStreetFurniture() {
+    // Cozy plaza benches, riverside railings & cafe umbrellas at Náměstí Osvoboditelů
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c5333, roughness: 0.8 });
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0x1e2430, metalness: 0.7, roughness: 0.35 });
+    const benchSpots = [
+      [-66, -32, Math.PI / 2],
+      [-44, -32, -Math.PI / 2],
+      [-55, -43, 0],
+      [-55, -21, Math.PI],
+      [140, 20, -Math.PI / 2],
+      [140, -10, -Math.PI / 2],
+      [140, 95, -Math.PI / 2],
+    ];
+    for (const [x, z, rot] of benchSpots) {
+      const g = new THREE.Group();
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 0.65), woodMat);
+      seat.position.y = 0.5;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 0.12), woodMat);
+      back.position.set(0, 0.85, -0.28);
+      for (const sx of [-0.9, 0.9]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.56), metalMat);
+        leg.position.set(sx, 0.26, 0);
+        g.add(leg);
+      }
+      g.add(seat, back);
+      g.position.set(x, 0.12, z);
+      g.rotation.y = rot;
+      this.scene.add(g);
+    }
+
+    // Café parasols on Náměstí
+    for (const [px, pz, col] of [[-67, -42, 0xff9e44], [-43, -42, 0xff4b8b], [-67, -22, 0x2ee6d6]]) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.8, 6), metalMat);
+      p.position.set(px, 1.4, pz);
+      this.scene.add(p);
+      const top = new THREE.Mesh(new THREE.ConeGeometry(1.9, 0.75, 8), new THREE.MeshStandardMaterial({ color: col }));
+      top.position.set(px, 2.85, pz);
+      top.castShadow = true;
+      this.scene.add(top);
+    }
   }
 
   _buildForestAndFoliage() {
-    // Instanced trees for awesome FPS + dense lush Prague/Leonida atmosphere!
-    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 3.8, 6);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x563f2c, roughness: 0.9 });
-    const crownGeo = new THREE.ConeGeometry(2.6, 6.2, 7);
-    const crownMat = new THREE.MeshStandardMaterial({ color: 0x2a5730, roughness: 0.85 });
+    // Mixed Conifer Pines (two-tier!) + Deciduous Broadleaf Linden/Oak Trees
+    const trunkGeo = new THREE.CylinderGeometry(0.26, 0.42, 4.0, 6);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x523c29, roughness: 0.92 });
+    const pineGeo = new THREE.ConeGeometry(2.6, 6.4, 7);
+    const pineMat = new THREE.MeshStandardMaterial({ color: 0x24522d, roughness: 0.86 });
+    const leafGeo = new THREE.DodecahedronGeometry(2.4, 1);
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x3b6e35, roughness: 0.82 });
 
-    const treeCoords = [];
-    // Dense Les Klapice forest in SW!
-    for (let i = 0; i < 85; i++) {
-      const tx = -330 + Math.random() * 195;
+    const pineCoords = [];
+    const leafCoords = [];
+
+    for (let i = 0; i < 95; i++) {
+      const tx = -332 + Math.random() * 195;
       const tz = 140 + Math.random() * 185;
-      // Keep clear of main Klapice roads
       if (Math.abs(tx + 240) < 12 || Math.abs(tz - 195) < 14) continue;
-      treeCoords.push([tx, tz, 0.85 + Math.random() * 0.65]);
+      if (i % 3 === 0) leafCoords.push([tx, tz, 0.85 + Math.random() * 0.55]);
+      else pineCoords.push([tx, tz, 0.85 + Math.random() * 0.65]);
     }
-    // Riverside trees along Vltava & Berounka promenades & Zbraslav park
-    for (let i = 0; i < 55; i++) {
+    for (let i = 0; i < 65; i++) {
       const side = i % 3;
       let tx, tz;
-      if (side === 0) {
-        tx = 48 + Math.random() * 8;
-        tz = -280 + Math.random() * 320;
-      } else if (side === 1) {
-        tx = 138 + Math.random() * 18;
-        tz = -270 + Math.random() * 540;
-      } else {
-        tx = -290 + Math.random() * 320;
-        tz = 132 + Math.random() * 14;
-      }
+      if (side === 0) { tx = 46 + Math.random() * 7; tz = -250 + Math.random() * 290; }
+      else if (side === 1) { tx = 144 + Math.random() * 14; tz = -250 + Math.random() * 520; }
+      else { tx = -290 + Math.random() * 320; tz = 132 + Math.random() * 14; }
       if (isInWater(tx, tz)) continue;
       if (Math.abs(tz + 80) < 22 || Math.abs(tz - 195) < 22 || Math.abs(tx + 120) < 18) continue;
-      if (Math.abs(tx - 148) < 18 && Math.abs(tz - 60) < 20) continue;
-      treeCoords.push([tx, tz, 0.75 + Math.random() * 0.45]);
+      if (Math.abs(tx - 148) < 18 && Math.abs(tz - 60) < 22) continue;
+      leafCoords.push([tx, tz, 0.72 + Math.random() * 0.45]);
     }
 
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCoords.length);
-    const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCoords.length);
-    trunks.castShadow = true;
-    crowns.castShadow = true;
-    const dummy = new THREE.Object3D();
+    const total = pineCoords.length + leafCoords.length;
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, total);
+    const pines = new THREE.InstancedMesh(pineGeo, pineMat, pineCoords.length);
+    const pinesTop = new THREE.InstancedMesh(pineGeo, pineMat, pineCoords.length);
+    const leaves = new THREE.InstancedMesh(leafGeo, leafMat, leafCoords.length);
+    trunks.castShadow = pines.castShadow = leaves.castShadow = true;
 
-    treeCoords.forEach(([x, z, s], idx) => {
-      let y = 0;
+    const dummy = new THREE.Object3D();
+    const getHill = (x, z) => {
       if (x < -160 && z > 155) {
         const dx = Math.min(1, (-160 - x) / 140);
         const dz = Math.min(1, (z - 155) / 140);
-        y = Math.sin(dx * Math.PI * 0.5) * Math.sin(dz * Math.PI * 0.5) * 4.5;
+        return Math.sin(dx * Math.PI * 0.5) * Math.sin(dz * Math.PI * 0.5) * 4.5;
       }
-      dummy.position.set(x, y + 1.9 * s, z);
-      dummy.scale.set(s, s, s);
+      return 0;
+    };
+
+    let tIdx = 0;
+    pineCoords.forEach(([x, z, s], idx) => {
+      const y = getHill(x, z);
+      dummy.position.set(x, y + 2.0 * s, z);
+      dummy.scale.setScalar(s);
       dummy.rotation.y = Math.random() * Math.PI * 2;
       dummy.updateMatrix();
-      trunks.setMatrixAt(idx, dummy.matrix);
+      trunks.setMatrixAt(tIdx++, dummy.matrix);
 
-      dummy.position.set(x, y + 5.6 * s, z);
+      dummy.position.set(x, y + 5.0 * s, z);
+      dummy.scale.set(s, s * 0.9, s);
       dummy.updateMatrix();
-      crowns.setMatrixAt(idx, dummy.matrix);
+      pines.setMatrixAt(idx, dummy.matrix);
 
+      dummy.position.set(x, y + 7.6 * s, z);
+      dummy.scale.set(s * 0.72, s * 0.78, s * 0.72);
+      dummy.updateMatrix();
+      pinesTop.setMatrixAt(idx, dummy.matrix);
       this.trees.push({ x, z });
     });
-    this.scene.add(trunks, crowns);
 
-    // Starý Lom (Quarry rock formations in far SW!)
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x6b6862, roughness: 0.92 });
+    leafCoords.forEach(([x, z, s], idx) => {
+      const y = getHill(x, z);
+      dummy.position.set(x, y + 2.0 * s, z);
+      dummy.scale.setScalar(s);
+      dummy.rotation.y = Math.random() * Math.PI * 2;
+      dummy.updateMatrix();
+      trunks.setMatrixAt(tIdx++, dummy.matrix);
+
+      dummy.position.set(x, y + 5.4 * s, z);
+      dummy.scale.set(s * 1.15, s * 0.95, s * 1.15);
+      dummy.updateMatrix();
+      leaves.setMatrixAt(idx, dummy.matrix);
+      this.trees.push({ x, z });
+    });
+
+    this.scene.add(trunks, pines, pinesTop, leaves);
+
+    // Starý Lom quarry rocks + glowing campfire + wooden hunting lookout!
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x67645e, roughness: 0.92 });
     const rockGeo = new THREE.DodecahedronGeometry(6, 0);
     for (let i = 0; i < 12; i++) {
-      const rx = -305 + (i % 4) * 26 + Math.random() * 10;
+      const rx = -305 + (i % 4) * 26 + (i % 2) * 5;
       const rz = 268 + Math.floor(i / 4) * 20;
       const r = new THREE.Mesh(rockGeo, rockMat);
-      const sc = 0.7 + Math.random() * 1.2;
+      const sc = 0.75 + (i % 3) * 0.35;
       r.scale.set(sc * 1.4, sc, sc * 1.2);
       r.position.set(rx, sc * 2.5, rz);
-      r.rotation.set(Math.random(), Math.random(), Math.random());
+      r.rotation.set(i * 0.4, i * 0.9, 0.2);
       r.castShadow = true;
       this.scene.add(r);
       this.addCollider(rx, rz, sc * 10, sc * 10, 12, 'Starý Lom');
     }
+
+    // Flickering forest campfire near quarry
+    const fireX = -238;
+    const fireZ = 256;
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.65, 1.4, 7), new THREE.MeshBasicMaterial({ color: 0xff7b22 }));
+    flame.position.set(fireX, 2.5, fireZ);
+    this.scene.add(flame);
+    const fireLight = new THREE.PointLight(0xff7b22, 42, 24, 1.6);
+    fireLight.position.set(fireX, 3.2, fireZ);
+    this.scene.add(fireLight);
+    this.animatedProps.push((t) => {
+      flame.scale.set(0.9 + Math.sin(t * 14) * 0.14, 0.85 + Math.cos(t * 11) * 0.2, 0.9 + Math.sin(t * 9) * 0.12);
+      fireLight.intensity = 34 + Math.sin(t * 12) * 12;
+    });
   }
 
   _buildStreetLamps() {
-    // Sleek glowing streetlamps lining main boulevards & plazas (glow dramatically at Golden Hour & Midnight!)
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x202632, metalness: 0.75, roughness: 0.35 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x1d2330, metalness: 0.75, roughness: 0.32 });
     const glowMat = new THREE.MeshStandardMaterial({
-      color: 0xffe4b8,
-      emissive: 0xffb156,
-      emissiveIntensity: 1.8,
+      color: 0xffe8c2,
+      emissive: 0xffb35c,
+      emissiveIntensity: 2.0,
     });
     this.atmosphere.registerStreetLamp({ material: glowMat });
 
-    const lampCoords = [
-      // Main highway (-80)
-      [-260, -70], [-200, -70], [-140, -70], [-80, -70], [-20, -70], [28, -70],
-      [158, -70], [210, -70], [270, -70],
-      // Radotín North-South (-120)
-      [-110, -240], [-110, -180], [-110, -120], [-110, -20], [-110, 35], [-110, 160], [-110, 240],
-      // Zbraslav Boulevard (175)
-      [164, -220], [164, -150], [164, -10], [164, 50], [164, 120], [164, 240],
+    // [x, z, rotY so arm reaches cleanly OVER the road!]
+    const lampSpecs = [
+      // Highway z=-80 (north curb at -70 -> arm points -Z = rotY PI/2)
+      [-260, -70, Math.PI / 2], [-200, -70, Math.PI / 2], [-140, -70, Math.PI / 2],
+      [-80, -70, Math.PI / 2], [-20, -70, Math.PI / 2], [28, -70, Math.PI / 2],
+      [158, -70, Math.PI / 2], [210, -70, Math.PI / 2], [270, -70, Math.PI / 2],
+      // Radotín N-S x=-120 (east curb at -110 -> arm points -X = rotY PI)
+      [-110, -230, Math.PI], [-110, -170, Math.PI], [-110, -110, Math.PI],
+      [-110, -20, Math.PI], [-110, 32, Math.PI], [-110, 165, Math.PI], [-110, 240, Math.PI],
+      // Zbraslav Boulevard x=175 (west curb at 164 -> arm points +X = rotY 0)
+      [164, -220, 0], [164, -150, 0], [164, -10, 0], [164, 50, 0], [164, 120, 0], [164, 240, 0],
       // Náměstí Osvoboditelů
-      [-72, -48], [-38, -48], [-72, -16], [-38, -16],
+      [-72, -48, 0], [-38, -48, Math.PI], [-72, -16, 0], [-38, -16, Math.PI],
     ];
 
-    const poleGeo = new THREE.CylinderGeometry(0.12, 0.18, 7.2, 6);
-    const headGeo = new THREE.BoxGeometry(1.1, 0.24, 0.45);
-    const bulbGeo = new THREE.BoxGeometry(0.95, 0.14, 0.36);
+    const poleGeo = new THREE.CylinderGeometry(0.11, 0.17, 7.6, 6);
+    const armGeo = new THREE.BoxGeometry(1.5, 0.22, 0.34);
+    const bulbGeo = new THREE.BoxGeometry(1.0, 0.14, 0.28);
 
-    lampCoords.forEach(([x, z], idx) => {
+    lampSpecs.forEach(([x, z, rotY], idx) => {
       const g = new THREE.Group();
       const pole = new THREE.Mesh(poleGeo, poleMat);
-      pole.position.y = 3.6;
-      const head = new THREE.Mesh(headGeo, poleMat);
-      head.position.set(0.45, 7.2, 0);
+      pole.position.y = 3.8;
+      const arm = new THREE.Mesh(armGeo, poleMat);
+      arm.position.set(0.65, 7.55, 0);
       const bulb = new THREE.Mesh(bulbGeo, glowMat);
-      bulb.position.set(0.45, 7.05, 0);
-      g.add(pole, head, bulb);
+      bulb.position.set(0.85, 7.4, 0);
+      g.add(pole, arm, bulb);
       g.position.set(x, 0, z);
+      g.rotation.y = rotY;
       this.scene.add(g);
 
-      // Select key hero intersections get real warm PointLights for reflections!
-      if (idx % 4 === 0) {
-        const pl = new THREE.PointLight(0xffb45c, 12, 34, 1.8);
-        pl.position.set(x, 6.8, z);
+      // Calibrated physical r170 point lights on hero intersections
+      if (idx % 3 === 0) {
+        const pl = new THREE.PointLight(0xffb45c, 68, 42, 1.75);
+        pl.position.set(x, 7.1, z);
         this.scene.add(pl);
         this.atmosphere.registerStreetLamp(null, pl);
       }
@@ -761,12 +1211,12 @@ export class SoutokWorld {
   }
 
   _buildStuntRamps() {
-    const rampMat = new THREE.MeshStandardMaterial({ color: 0x262c38, roughness: 0.6, metalness: 0.35 });
-    const edgeMat = new THREE.MeshBasicMaterial({ color: 0x35e6ff });
+    const rampMat = new THREE.MeshStandardMaterial({ color: 0x242b38, roughness: 0.56, metalness: 0.42 });
+    const edgeMat = new THREE.MeshBasicMaterial({ color: 0x2ee6d6 });
+    const chevronMat = new THREE.MeshBasicMaterial({ color: 0xff9e44 });
 
     for (const r of STUNT_RAMPS) {
       const group = new THREE.Group();
-      // Wedge shape built via ExtrudeGeometry
       const shape = new THREE.Shape();
       shape.moveTo(-r.length * 0.5, 0);
       shape.lineTo(r.length * 0.5, 0);
@@ -782,13 +1232,18 @@ export class SoutokWorld {
       mesh.receiveShadow = true;
       group.add(mesh);
 
-      // Neon launch chevrons on both sides
+      const slopeLen = Math.hypot(r.length, r.height);
+      const slopeAng = Math.atan2(r.height, r.length);
       for (const s of [-1, 1]) {
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, Math.hypot(r.length, r.height)), edgeMat);
-        strip.position.set(s * (r.width * 0.48), r.height * 0.5 + 0.15, 0);
-        strip.rotation.x = -Math.atan2(r.height, r.length);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, slopeLen), edgeMat);
+        strip.position.set(s * (r.width * 0.48), r.height * 0.5 + 0.14, 0);
+        strip.rotation.x = -slopeAng;
         group.add(strip);
       }
+      // Illuminated top launch lip stripe!
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(r.width * 0.9, 0.16, 0.5), chevronMat);
+      lip.position.set(0, r.height + 0.08, r.length * 0.48);
+      group.add(lip);
 
       group.position.set(r.x, 0, r.z);
       group.rotation.y = r.rotY;
@@ -797,17 +1252,42 @@ export class SoutokWorld {
   }
 
   _buildWorldPerimeter() {
-    // Distant Prague hills silhouette ring outside playable boundary for AAA horizon depth!
-    const hillMat = new THREE.MeshStandardMaterial({ color: 0x25332d, roughness: 0.96 });
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2;
-      const dist = 540 + (i % 3) * 60;
-      const h = 42 + (i % 5) * 22;
-      const w = 130 + (i % 4) * 35;
-      const m = new THREE.Mesh(new THREE.ConeGeometry(w, h, 7), hillMat);
-      m.position.set(Math.cos(ang) * dist, h * 0.35 - 6, Math.sin(ang) * dist);
+    // Distant Prague hills ring
+    const hillMat = new THREE.MeshStandardMaterial({ color: 0x24312d, roughness: 0.96 });
+    for (let i = 0; i < 28; i++) {
+      const ang = (i / 28) * Math.PI * 2;
+      const dist = 540 + (i % 3) * 65;
+      const h = 44 + (i % 5) * 24;
+      const w = 135 + (i % 4) * 35;
+      const m = new THREE.Mesh(new THREE.ConeGeometry(w, h, 8), hillMat);
+      m.position.set(Math.cos(ang) * dist, h * 0.34 - 6, Math.sin(ang) * dist);
       this.scene.add(m);
     }
+
+    // Iconic Prague skyline silhouette landmark: Žižkov-inspired TV Tower on the NE horizon!
+    const tv = new THREE.Group();
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0xd9e2ec, roughness: 0.4, metalness: 0.5 });
+    for (const [ox, oz] of [[0, 0], [-4, 3], [4, 3]]) {
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.8, 128, 8), steelMat);
+      shaft.position.set(ox, 64, oz);
+      tv.add(shaft);
+    }
+    for (const py of [58, 84, 108]) {
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(16, 5.2, 10), steelMat);
+      pod.position.set(0, py, 1);
+      tv.add(pod);
+    }
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.6, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff2b48 }));
+    beacon.position.set(0, 142, 0);
+    tv.add(beacon);
+    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.7, 26, 6), steelMat);
+    ant.position.set(0, 130, 0);
+    tv.add(ant);
+    tv.position.set(345, 0, -455);
+    this.scene.add(tv);
+    this.animatedProps.push((t) => {
+      beacon.visible = Math.sin(t * 3.2) > -0.2;
+    });
   }
 
   update(dt, elapsed) {
