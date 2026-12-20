@@ -725,7 +725,7 @@ export class SoutokWorld {
     canopy.position.set(-161, 5.2, -135);
     canopy.castShadow = true;
     this.scene.add(canopy);
-    this._addNeonSign('NÁDRAŽÍ RADOTÍN', 'PRAHA 16 • SOUTOK HUB', -156.4, 7.2, -135, Math.PI / 2, '#2ee6d6', '#ff9e44', 13, 3.6);
+    this._addNeonSign('NÁDRAŽÍ RADOTÍN', 'PRAHA 16 • HLAVNÍ STANICE', -156.4, 7.2, -135, Math.PI / 2, '#f4efe6', '#d8a45c', 13, 3.6);
 
     // 2. NÁMĚSTÍ OSVOBODITELŮ + Animated Multi-Tier Fountain + Café Parasols
     const sq = new THREE.Mesh(new THREE.PlaneGeometry(48, 44), this.textures.createCobbleMaterial(10, 10));
@@ -740,7 +740,10 @@ export class SoutokWorld {
     this.scene.add(fBase);
     this.addCollider(-55, -32, 10.4, 10.4, 3, 'Kašna');
 
-    const fWater = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 0.3, 24), new THREE.MeshBasicMaterial({ color: 0x2ee6d6 }));
+    const fWater = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.6, 4.6, 0.3, 24),
+      new THREE.MeshPhysicalMaterial({ color: 0x266278, roughness: 0.08, metalness: 0.15, clearcoat: 1.0 })
+    );
     fWater.position.set(-55, 1.08, -32);
     this.scene.add(fWater);
 
@@ -773,8 +776,8 @@ export class SoutokWorld {
       this.scene.add(sideWall);
       this.addCollider(garX, garZ + s * 8.4, 17, 1.6, 7, 'Lakovna');
     }
-    // Glowing neon entry arch + warm light inside spray booth
-    const archTrim = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.35, 17.6), new THREE.MeshBasicMaterial({ color: 0xff4b8b }));
+    // Architectural steel entry beam + warm interior booth light
+    const archTrim = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 17.6), new THREE.MeshStandardMaterial({ color: 0xd99640, roughness: 0.4, metalness: 0.3 }));
     archTrim.position.set(garX + 8.4, 6.0, garZ);
     this.scene.add(archTrim);
     const boothLight = new THREE.PointLight(0xffb45c, 16, 20, 1.5);
@@ -782,8 +785,8 @@ export class SoutokWorld {
     this.scene.add(boothLight);
     this._addNeonSign('LAKOVNA', 'OPRAVY • LAK • SMAŽE ★', garX + 8.6, 7.8, garZ, Math.PI / 2, '#ffe4b0', '#ff9e44', 12, 3.2);
     const sprayPad = new THREE.Mesh(
-      new THREE.RingGeometry(2.6, 3.5, 32),
-      new THREE.MeshBasicMaterial({ color: 0xff4b8b, side: THREE.DoubleSide })
+      new THREE.RingGeometry(2.6, 3.4, 32),
+      new THREE.MeshBasicMaterial({ color: 0xf4a940, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
     );
     sprayPad.rotation.x = -Math.PI / 2;
     sprayPad.position.set(garX + 1.2, 0.18, garZ);
@@ -798,10 +801,9 @@ export class SoutokWorld {
       baseColor: '#242b3a',
       accentColor: '#161b26',
       flatRoof: true,
-      neonTrim: 0xff4757,
       label: 'Zbraně u Alberta',
     });
-    this._addNeonSign('ZBRANĚ U ALBERTA', 'CZ-75 • SCORPION • 12G', -55, 8.2, -221.6, 0, '#ff4757', '#ffd166', 13, 3.4);
+    this._addNeonSign('ZBRANĚ U ALBERTA', 'CZ-75 • SCORPION • 12G', -55, 8.2, -221.6, 0, '#f2e4d0', '#c94c4c', 13, 3.4);
     const shopPad = new THREE.Mesh(
       new THREE.RingGeometry(1.8, 2.5, 24),
       new THREE.MeshBasicMaterial({ color: 0xff4757, side: THREE.DoubleSide })
@@ -823,7 +825,7 @@ export class SoutokWorld {
     deck.position.set(-55, 0.18, 179);
     deck.receiveShadow = true;
     this.scene.add(deck);
-    this._addNeonSign('BIOTOP RADOTÍN', 'BEACH CLUB & LAGOON', -55, 4.5, 171.5, 0, '#2ee6d6', '#ff9e44', 11, 2.9);
+    this._addNeonSign('BIOTOP RADOTÍN', 'PŘÍRODNÍ KOUPALIŠTĚ', -55, 4.5, 171.5, 0, '#f4efe6', '#3ca69b', 11, 2.9);
 
     // White-red lifeguard tower
     const towerBase = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.2, 2.6), new THREE.MeshStandardMaterial({ color: 0xe9eef4 }));
@@ -837,7 +839,7 @@ export class SoutokWorld {
     this.addCollider(-76, 180, 2.8, 2.8, 5, 'Věž plavčíka');
 
     // Colorful beach umbrellas + loungers
-    const umbColors = [0xff4b8b, 0x2ee6d6, 0xff9e44, 0x7bed9f];
+    const umbColors = [0xd8c6a6, 0x2b5c7a, 0x9e3b33, 0x3b6e52];
     for (let i = 0; i < 6; i++) {
       const ux = -69 + i * 6.2;
       const uz = 178 + (i % 2) * 3;
@@ -859,7 +861,7 @@ export class SoutokWorld {
     pierWalk.position.set(126, 0.15, 60);
     pierWalk.receiveShadow = true;
     this.scene.add(pierWalk);
-    this._addNeonSign('MARINA SOUTOK', 'RENDŮV PŘÍSTAV • VLTAVA', 148, 5.9, 52, -Math.PI / 2, '#ff6ba3', '#2ee6d6', 11, 2.9);
+    this._addNeonSign('MARINA SOUTOK', 'RENDŮV PŘÍSTAV • VLTAVA', 148, 5.9, 52, -Math.PI / 2, '#f4efe6', '#d8a45c', 11, 2.9);
 
     // Harbor beacon tower with rotating amber light!
     const lh = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.7, 11, 12), new THREE.MeshStandardMaterial({ color: 0xf0f4f8 }));
@@ -875,7 +877,7 @@ export class SoutokWorld {
     this.addCollider(126, 42, 3.2, 3.2, 12, 'Maják');
 
     // Moored yachts bobbing softly
-    const boatColors = [0xf4f7fb, 0xff4b8b, 0x2ee6d6];
+    const boatColors = [0xf2f4f7, 0x1b3a5c, 0x8f242c];
     for (let i = 0; i < 3; i++) {
       const boat = new THREE.Group();
       const hull = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 7.0), new THREE.MeshStandardMaterial({ color: boatColors[i], roughness: 0.22, metalness: 0.35 }));
@@ -953,14 +955,13 @@ export class SoutokWorld {
     const spire = new THREE.Mesh(new THREE.ConeGeometry(0.45, 7, 8), new THREE.MeshStandardMaterial({ color: 0xffd166, metalness: 0.85, roughness: 0.2 }));
     spire.position.set(235, 34, 128);
     this.scene.add(spire);
-    this._addNeonSign('ZBRASLAV', 'ZÁMEK & NÁMĚSTÍ', 235, 11.2, 138.6, 0, '#ffd166', '#ff6ba3', 10, 2.8);
+    this._addNeonSign('ZBRASLAV', 'ZÁMEK & NÁMĚSTÍ', 235, 11.2, 138.6, 0, '#f5e6c8', '#b88644', 10, 2.8);
   }
 
   _buildCityBlocks() {
     const czechPalette = ['#e2c6a2', '#d7a58e', '#c9d6cf', '#e4d2a8', '#d1a8b6', '#dac7b0'];
     const panelPalette = ['#b8c2cf', '#cad2c5', '#d6ccc2', '#a8b6c9', '#cfc2b8'];
-    const neonColors = [0xff4b8b, 0x2ee6d6, 0xff9e44, 0xa29bfe];
-    const awningColors = [0xc0392b, 0x16a085, 0x2980b9, 0xd35400];
+    const awningColors = [0x9e3529, 0x26635a, 0x2b5073, 0x8f5626];
 
     const blocks = [
       // Sídliště Radotín (Modernized paneláky)
@@ -1005,7 +1006,6 @@ export class SoutokWorld {
         baseColor,
         accentColor: b.style === 'glass' ? '#121c29' : '#7b6c5e',
         flatRoof: b.style !== 'czech',
-        neonTrim: b.neon !== undefined ? neonColors[b.neon] : null,
         awning: b.awning !== undefined ? awningColors[b.awning] : null,
       });
     });
